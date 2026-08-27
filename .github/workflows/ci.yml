@@ -1,0 +1,65 @@
+# Capo CI. Runs the project's full check battery on every pull request and on
+# every push to main.
+#
+# The job shells out to `make check` verbatim rather than restating the
+# individual tools. That is deliberate. CI and a contributor's local run execute
+# the same target, so the two cannot drift apart, and adding a check to the
+# Makefile adds it to CI for free.
+#
+# `make check` resolves to:
+#   backend-check  -> build-test (rebuild the test image so nothing is stale)
+#                     lint            ruff
+#                     security-static bandit + pip-audit on both requirements files
+#                     test            pytest, against a schema built by the
+#                                     Alembic migration
+#   frontend-check -> build the frontend image, then tsc typecheck, eslint,
+#                     vitest, and npm audit at the high level
+#
+# Every one of those runs inside Docker Compose, which the GitHub runner already
+# provides, so there is no language toolchain to install here.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# Read-only. The job builds and tests, it never writes to the repository.
+permissions:
+  contents: read
+
+# A newer push to the same ref supersedes a run still in flight.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: make check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Host-side published port only. The suite reaches Postgres at db:5432
+      # over the compose network (the test service hardcodes POSTGRES_HOST=db),
+      # so moving the published port only avoids a collision with the Postgres
+      # the runner image ships. No check is affected by this.
+      POSTGRES_PORT: "55432"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Record the toolchain
+        run: |
+          docker --version
+          docker compose version
+          make --version | head -1
+
+      # The whole battery. Do not split this into individual tools here, or CI
+      # stops mirroring what contributors run locally.
+      - name: Run the full check battery
+        run: make check
+
+      - name: Tear down the compose stack
+        if: always()
+        run: docker compose --profile test down --volumes --remove-orphans

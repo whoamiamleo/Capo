@@ -1,0 +1,9 @@
+node_modules
+dist
+coverage
+*.local
+.DS_Store
+*.bak
+*.orig
+*.tmp
+*.swp

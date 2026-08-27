@@ -1,0 +1,105 @@
+name: capo
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-capo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-capo}
+      POSTGRES_DB: ${POSTGRES_DB:-capo}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - capo_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-capo} -d ${POSTGRES_DB:-capo}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: base
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-capo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-capo}
+      POSTGRES_DB: ${POSTGRES_DB:-capo}
+      DEBUG: ${DEBUG:-false}
+      DB_ECHO: ${DB_ECHO:-false}
+      SECRET_KEY: ${SECRET_KEY:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
+      RATE_LIMIT_GENERAL_MAX: ${RATE_LIMIT_GENERAL_MAX:-120}
+      RATE_LIMIT_AUTH_MAX: ${RATE_LIMIT_AUTH_MAX:-10}
+    ports:
+      - "${API_PORT:-8000}:8000"
+
+  # React + Vite dev server. The browser only ever talks to this origin; Vite
+  # proxies /api and /ws to the `api` service, so the Phase 2 SameSite-cookie /
+  # CORS / Origin posture needs no loosening. Access via http://localhost so the
+  # Secure session cookie is honoured (localhost is a browser secure context).
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: dev
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      VITE_API_TARGET: http://api:8000
+      # Poll the bind-mounted source so Vite HMR reliably picks up host edits
+      # across the Docker-for-Mac filesystem boundary (see vite.config.ts).
+      VITE_USE_POLLING: "true"
+    # DEV-ONLY live source: bind-mount the working tree so the Vite dev server
+    # serves current source with hot reload — no manual image rebuild after each
+    # edit. The anonymous volume keeps the image's installed node_modules (built
+    # for linux/musl) from being shadowed by the host tree. PROD is unaffected:
+    # it uses docker-compose.prod.yml, which bakes a static build behind Caddy
+    # with no mount and no dev server.
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    ports:
+      - "${FRONTEND_PORT:-5173}:5173"
+
+  # Automated test runner. Runs the pytest suite (functional + security) against
+  # an isolated `capo_test` database on the same Postgres service.
+  #   docker compose --profile test run --rm test
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: test
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-capo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-capo}
+      POSTGRES_DB: capo_test
+      TESTING: "true"
+      SECRET_KEY: "test-secret-key-not-for-production"
+      COOKIE_SECURE: "false"
+      RATE_LIMIT_ENABLED: "false"
+      # The product ships NO default registration domain (a fresh install is
+      # closed). The suite needs a baseline allowed domain for its fixtures, so
+      # the test env supplies one — exactly how a real deployer configures theirs.
+      # (`crew.internal` is a non-resolvable, obviously-fictional fixture domain.)
+      REGISTRATION_ALLOWED_DOMAINS: "crew.internal"
+    working_dir: /app
+
+volumes:
+  capo_pgdata:

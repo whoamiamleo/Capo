@@ -1,0 +1,34 @@
+# Capo — backend dependencies
+# Pinned for reproducible builds. Bump deliberately.
+
+# starlette is pinned explicitly, not left to fastapi. fastapi 0.138.1 only
+# requires starlette>=0.46.0, so this pin is what actually holds the floor that
+# clears the starlette advisories (CVE-2025-54121, CVE-2025-62727, CVE-2026-48817,
+# CVE-2026-48818, PYSEC-2026-161/248/249). Bump the two together.
+fastapi==0.138.1
+starlette==1.3.1
+uvicorn[standard]==0.34.0
+
+# Database
+SQLAlchemy[asyncio]==2.0.36
+asyncpg==0.30.0
+alembic==1.14.0
+greenlet==3.1.1
+
+# Config & validation
+pydantic==2.10.4
+pydantic-settings==2.7.1
+# Multipart form parsing for file uploads (methodology import). 0.0.31 clears the
+# PYSEC-2026-1852/3036/3037/3038/3039/3040 advisories.
+python-multipart==0.0.31
+
+# Auth: password hashing (argon2id) and JWTs
+argon2-cffi==23.1.0
+PyJWT==2.13.0  # 2.13.0 clears PYSEC-2026-175..179
+email-validator==2.2.0
+
+# WebSockets
+# NOTE: the local `backend/websockets/` package shadows the PyPI `websockets`
+# library on sys.path, so we drive uvicorn with the wsproto implementation
+# (`--ws wsproto`) to avoid importing the shadowed package.
+wsproto==1.2.0

@@ -1,0 +1,65 @@
+# Capo production reverse proxy — the single front door.
+#
+# Caddy terminates TLS, serves the built static frontend, and reverse-proxies
+# /api and /ws to the backend on the same origin (preserving the SameSite-cookie
+# / CORS / cross-site-WebSocket posture). It never serves plain HTTP: HTTP/80 is
+# auto-redirected to HTTPS.
+#
+# Configured entirely by two env vars (from .env.prod):
+#   SITE_ADDRESS — your domain (e.g. capo.example.com) for a free Let's Encrypt
+#                  certificate, or the host/IP you browse to (e.g. capo.internal
+#                  or 203.0.113.10) for a self-signed cert.
+#   CADDY_TLS    — "you@example.com" (Let's Encrypt) or "internal" (self-signed).
+{
+	admin off
+}
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+	tls {$CADDY_TLS}
+
+	# API + live-updates WebSocket → backend, path preserved (backend serves
+	# /api/v1/... and /ws/...). Same-origin, so no CORS relaxation is needed.
+	#
+	# X-Forwarded-For is set AUTHORITATIVELY to the real connecting client
+	# ({remote_host}), OVERWRITING anything the client sent. Caddy is the only front
+	# door and the backend's client IP (rate-limit key + audit source_ip) is derived
+	# from this header, so a client-supplied X-Forwarded-For must never survive —
+	# otherwise an attacker rotates the header to get a fresh rate-limit budget and
+	# to forge the source IP in the audit log. This is the load-bearing half of that
+	# fix; the backend additionally trusts only the private proxy network (see
+	# entrypoint.prod.sh --forwarded-allow-ips).
+	handle /api/* {
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+	handle /ws/* {
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	# Everything else is the SPA: serve the built assets, fall back to index.html
+	# so client-side routes resolve.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		# Security hardening headers on every served response (SPA + proxied /api).
+		# Prod is always HTTPS, so HSTS is safe (1 year, include subdomains).
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		# Restrictive CSP for the SPA. script-src 'self' (Vite emits external hashed
+		# modules, no inline script). style-src allows 'unsafe-inline' because React
+		# inline style attributes are used throughout. connect-src 'self' covers the
+		# same-origin /api and the same-origin wss:// live-updates WebSocket.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}

@@ -1,0 +1,853 @@
+/* ==========================================================================
+   Capo design system
+
+   Every colour in the app resolves through the semantic tokens below, so a theme
+   is a set of token values and nothing else. Components never name a colour.
+
+   The dark theme is the signature look and is declared on :root, so the app is
+   correct with no script and no stored preference. `data-theme="light"` is the
+   only override.
+
+   The dark palette is taken from the MAFIAsec brand stylesheet verbatim
+   (#060606 / #0c0c0c / #111111 / #181818, borders #222 / #333, red #d4001d with
+   #ff0025 hot, text #f2f2f2 / #999999), so Capo reads as part of the brand family.
+   Two deliberate departures, both for legibility:
+     - the brand's dimmest text (#555) is 2.7:1 on #111 and fails AA, so readable
+       muted text is raised to #808080 (4.8:1). #555 survives only as a hairline.
+     - #d4001d is 3.4:1 on #111 — fine for fills and borders, not for small text.
+       Small red text uses the brand's hot red #ff0025 (4.7:1) instead.
+   ========================================================================== */
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Surfaces, back to front. */
+  --bg: #060606;
+  --surface-sunken: #0c0c0c;
+  --surface: #111111;
+  --surface-raised: #181818;
+  --surface-hover: #1c1c1c;
+
+  --border: #222222;
+  --border-strong: #333333;
+  --hairline: #555555;
+
+  /* Brand accent. --accent fills and outlines, --accent-text is the legible red. */
+  --accent: #d4001d;
+  --accent-hi: #ff0025;
+  --accent-text: #ff0025;
+  --accent-on: #ffffff;
+  --accent-dim: rgba(212, 0, 29, 0.18);
+  --accent-glow: rgba(212, 0, 29, 0.22);
+  --accent-wash: rgba(212, 0, 29, 0.07);
+
+  --text-primary: #f2f2f2;
+  --text-secondary: #999999;
+  --text-muted: #808080;
+
+  --focus: #ff2d4a;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-raised: 0 10px 30px rgba(0, 0, 0, 0.55);
+
+  /* Semantic tone ramp. Status and severity both draw from this, so a hue means
+     the same thing everywhere: blue is moving, green is done, amber needs a look,
+     orange is stuck or severe, red is critical. */
+  --tone-neutral-fg: #a9a9b2;
+  --tone-neutral-bg: rgba(255, 255, 255, 0.06);
+  --tone-neutral-bd: rgba(255, 255, 255, 0.14);
+  --tone-blue-fg: #64a8ff;
+  --tone-blue-bg: rgba(100, 168, 255, 0.13);
+  --tone-blue-bd: rgba(100, 168, 255, 0.32);
+  --tone-green-fg: #3fcb77;
+  --tone-green-bg: rgba(63, 203, 119, 0.13);
+  --tone-green-bd: rgba(63, 203, 119, 0.32);
+  --tone-amber-fg: #f2b230;
+  --tone-amber-bg: rgba(242, 178, 48, 0.13);
+  --tone-amber-bd: rgba(242, 178, 48, 0.32);
+  --tone-orange-fg: #ff7a45;
+  --tone-orange-bg: rgba(255, 122, 69, 0.13);
+  --tone-orange-bd: rgba(255, 122, 69, 0.34);
+
+  /* Claim state. Only two states are marked, because only two are worth marking:
+     unclaimed is the board's resting state and gets the plain card, so a fresh
+     hundred-card board is quiet and the marks mean something. The wash stays
+     near-invisible either way — the 2px rail carries the signal. */
+  --claim-mine-wash: rgba(212, 0, 29, 0.05);
+  --claim-mine-rail: var(--accent);
+  --claim-taken-surface: var(--surface-sunken);
+  /* A grey you can actually see. --border-strong (#333) is a hairline against a
+     near-black card and read as no rail at all. */
+  --claim-taken-rail: var(--hairline);
+  --claim-taken-dim: 0.62;
+  --claim-taken-saturation: 0.25;
+
+  /* Typography. Inter is the brand's face; the stack uses it when present and
+     falls back to the platform UI face. No webfont is fetched: Capo ships no CDN. */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    Helvetica, Arial, sans-serif;
+  /* The brand's own mono, kept for the eyebrow device where it carries the voice. */
+  --font-stencil: 'Courier New', monospace;
+  /* Data mono: ids, timestamps, counts. Chosen for legibility at 11-12px, which
+     is the one job the brand's Courier New does badly. */
+  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+
+  --radius: 6px;
+  --radius-lg: 10px;
+  --transition: 0.18s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #f2f2f4;
+  --surface-sunken: #e9e9ec;
+  --surface: #ffffff;
+  --surface-raised: #fafafa;
+  --surface-hover: #f4f4f6;
+
+  --border: #e3e3e7;
+  --border-strong: #cfcfd6;
+  --hairline: #b8b8c0;
+
+  /* Same brand red. On white it is 5.5:1, so it can carry text directly. */
+  --accent: #d4001d;
+  --accent-hi: #a80017;
+  --accent-text: #b8001a;
+  --accent-on: #ffffff;
+  --accent-dim: rgba(212, 0, 29, 0.16);
+  --accent-glow: rgba(212, 0, 29, 0.18);
+  /* Lighter than the dark theme's wash: the same alpha over white reads as pink
+     across a whole card, where over #181818 it barely lifts. */
+  --accent-wash: rgba(212, 0, 29, 0.028);
+
+  --text-primary: #101014;
+  --text-secondary: #55555e;
+  --text-muted: #6e6e78;
+
+  --focus: #d4001d;
+  --shadow-card: 0 1px 2px rgba(16, 16, 20, 0.06);
+  --shadow-raised: 0 10px 30px rgba(16, 16, 20, 0.12);
+
+  --tone-neutral-fg: #55555e;
+  --tone-neutral-bg: #f1f1f3;
+  --tone-neutral-bd: #dedee3;
+  --tone-blue-fg: #1d4ed8;
+  --tone-blue-bg: #eaf1ff;
+  --tone-blue-bd: #c5d8ff;
+  --tone-green-fg: #10682f;
+  --tone-green-bg: #e7f7ec;
+  --tone-green-bd: #bfe6cb;
+  --tone-amber-fg: #8a5a00;
+  --tone-amber-bg: #fdf2dc;
+  --tone-amber-bd: #f0dca8;
+  --tone-orange-fg: #a83a12;
+  --tone-orange-bg: #fdeee7;
+  --tone-orange-bd: #f6cdb9;
+
+  --claim-mine-wash: rgba(212, 0, 29, 0.03);
+  --claim-mine-rail: var(--accent);
+  --claim-taken-surface: var(--surface-sunken);
+  --claim-taken-rail: var(--hairline);
+  --claim-taken-dim: 0.66;
+  --claim-taken-saturation: 0.25;
+}
+
+/* --- Base ---------------------------------------------------------------- */
+* { box-sizing: border-box; }
+
+html { background: var(--bg); }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4 {
+  color: var(--text-primary);
+  /* The brand sets headings tight and heavy. Capo's are small by comparison, so
+     the tracking is scaled back with them rather than copied at display size. */
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+h1 { font-size: 24px; letter-spacing: -0.03em; }
+h2 { font-size: 16px; }
+h3 { font-size: 14px; }
+
+a { color: var(--accent-text); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+::selection { background: var(--accent-dim); color: var(--text-primary); }
+
+/* One focus treatment for everything interactive. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* --- App header ---------------------------------------------------------- */
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 0 20px;
+  min-height: 56px;
+  background: var(--surface-sunken);
+  border-bottom: 1px solid var(--border);
+  /* A hairline of brand red under the whole chrome: present, never loud. */
+  box-shadow: inset 0 -2px 0 -1px var(--accent-dim);
+}
+.app-header .brand {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+.app-header .brand .tagline {
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-strong);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-secondary);
+}
+.app-header .user {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.app-header .user > a {
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  color: var(--text-secondary);
+  font-weight: 500;
+  transition: color var(--transition), background var(--transition);
+}
+.app-header .user > a:hover {
+  color: var(--text-primary);
+  background: var(--surface-raised);
+  text-decoration: none;
+}
+.app-header .company {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-style: normal;
+  color: var(--text-muted);
+  padding-right: 10px;
+  margin-right: 4px;
+  border-right: 1px solid var(--border-strong);
+}
+.app-header .whoami { color: var(--text-secondary); padding: 0 4px; }
+
+.theme-toggle {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text-secondary);
+}
+.theme-toggle:hover { color: var(--accent-text); border-color: var(--accent); }
+
+/* --- Layout -------------------------------------------------------------- */
+.container { max-width: 1100px; margin: 0 auto; padding: 24px 20px 64px; }
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 18px;
+  box-shadow: var(--shadow-card);
+}
+.row { display: flex; gap: 12px; align-items: center; }
+.spread { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.muted { color: var(--text-secondary); }
+.error { color: var(--accent-text); font-size: 13px; }
+.stack > * + * { margin-top: 12px; }
+.grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+
+.center-card {
+  max-width: 380px;
+  margin: 10vh auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 2px solid var(--accent);
+  border-radius: var(--radius-lg);
+  padding: 28px;
+  box-shadow: var(--shadow-raised);
+}
+
+/* --- Buttons ------------------------------------------------------------- */
+button {
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  border-radius: var(--radius);
+  padding: 6px 12px;
+  transition: background var(--transition), border-color var(--transition),
+    color var(--transition);
+}
+button:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--hairline); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* The brand's primary: uppercase, tracked, and it glows when you reach for it. */
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-on);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  padding: 7px 16px;
+}
+button.primary:hover:not(:disabled) {
+  background: var(--accent-hi);
+  border-color: var(--accent-hi);
+  box-shadow: 0 4px 18px var(--accent-glow);
+}
+button.danger {
+  background: transparent;
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+button.danger:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-on);
+}
+button.danger:disabled { background: transparent; border-color: var(--border-strong); color: var(--text-muted); }
+
+/* --- Form controls ------------------------------------------------------- */
+input, select, textarea {
+  font: inherit;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  width: 100%;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+input:hover, select:hover, textarea:hover { border-color: var(--hairline); }
+input:focus, select:focus, textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-wash);
+}
+input::placeholder, textarea::placeholder { color: var(--text-muted); }
+input[type='checkbox'] { accent-color: var(--accent); cursor: pointer; }
+label { display: block; font-size: 12px; color: var(--text-secondary); margin-bottom: 5px; }
+
+/* --- Badges --------------------------------------------------------------
+   Two families, two silhouettes, because they say different kinds of thing: a
+   STATUS is mutable state the crew sets (filled pill), a SEVERITY is a property
+   of the test case itself (outlined, with a dot). Hue is shared, so the two never
+   have to be told apart by colour alone. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+/* Status (filled) */
+.badge.not_started { background: var(--tone-neutral-bg); border-color: var(--tone-neutral-bd); color: var(--tone-neutral-fg); }
+.badge.in_progress { background: var(--tone-blue-bg); border-color: var(--tone-blue-bd); color: var(--tone-blue-fg); }
+.badge.completed { background: var(--tone-green-bg); border-color: var(--tone-green-bd); color: var(--tone-green-fg); }
+.badge.blocked { background: var(--tone-orange-bg); border-color: var(--tone-orange-bd); color: var(--tone-orange-fg); }
+.badge.not_applicable { background: transparent; border-color: var(--border-strong); color: var(--text-muted); }
+/* Engagement lifecycle: "active" is its own blue so all five states read apart. */
+.badge.eng_active { background: var(--tone-blue-bg); border-color: var(--tone-blue-bd); color: var(--tone-blue-fg); }
+.badge.info { background: var(--tone-neutral-bg); border-color: var(--tone-neutral-bd); color: var(--tone-neutral-fg); }
+
+/* Severity (outlined + dot) */
+.badge.low, .badge.medium, .badge.high, .badge.critical {
+  background: transparent;
+  text-transform: capitalize;
+}
+.badge.low::before, .badge.medium::before, .badge.high::before, .badge.critical::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: 0 0 auto;
+}
+.badge.low { border-color: var(--tone-green-bd); color: var(--tone-green-fg); }
+.badge.medium { border-color: var(--tone-amber-bd); color: var(--tone-amber-fg); }
+.badge.high { border-color: var(--tone-orange-bd); color: var(--tone-orange-fg); }
+/* Critical is the only place the brand red is spent on a badge — the top of the
+   severity scale is exactly the register the brand red belongs to. */
+.badge.critical { background: var(--accent); border-color: var(--accent); color: var(--accent-on); }
+.badge.critical::before { background: var(--accent-on); }
+
+/* --- Progress ------------------------------------------------------------ */
+.progress {
+  height: 6px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--transition);
+}
+
+/* --- Coverage board ------------------------------------------------------ */
+.cov-category { margin-top: 24px; }
+.cov-category > h3 {
+  margin: 0 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-stencil);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.cov-item {
+  border: 1px solid var(--border);
+  /* The claim rail is always present, so a card never reflows when it is claimed
+     or released — only its colour changes. */
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  background: var(--surface-raised);
+  transition: border-color var(--transition), background var(--transition);
+}
+.cov-item:hover { border-color: var(--border-strong); }
+.cov-item .code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.cov-item .title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  margin-top: 1px;
+}
+.board-row + .board-row { margin-top: 10px; }
+
+/* --- Claim state: what the card's surface is for -------------------------
+   The card is the board's strongest scan signal, so it answers the question the
+   crew actually asks mid-engagement: what can I pick up, and what is someone
+   already on. Pwned is not that question — it has its own checkbox and flame, and
+   colouring the whole card for it would spend the loudest signal on something
+   already said twice.
+
+   Unclaimed is the resting state and is therefore NOT marked at all: it is the
+   plain card, and gets no rule here. Marking it would put the loudest signal on
+   the most common thing — a freshly bootstrapped board is 97 unclaimed cards, and
+   a wall of marks says nothing. The two deviations from resting are what earn a
+   mark: yours, and someone else's.
+
+   Each mark is carried by TWO channels so neither colour vision nor a washed-out
+   screen is load-bearing: a rail (position + hue) and a surface value (mine sits
+   up on the raised surface, taken drops to the sunken one). The third channel is
+   the text already on the card — "Unassigned" / "Assigned to you" / "Assigned to a
+   teammate" — which never depended on colour at all. */
+
+/* Mine: the brand red. It is the app's attention colour and this is the one thing
+   on the board that is specifically the reader's. */
+.cov-item.claim-mine {
+  border-left-color: var(--claim-mine-rail);
+  background: linear-gradient(var(--claim-mine-wash), var(--claim-mine-wash)),
+    var(--surface-raised);
+}
+/* Taken: greyed out, in the literal sense. A surface change alone was not enough —
+   a card one step darker on a near-black board is a difference you find by
+   comparing, not by glancing, which meant the only real signal was reading the
+   label. So the CONTENT is dimmed and desaturated too: the status and severity
+   badges lose their colour, which is what makes a taken card legible as taken from
+   across the board, without reading a word of it.
+
+   Four channels separate it from the plain unclaimed card — rail, surface, opacity
+   and saturation — where before there were two, both weak. Text stays above 4.5:1
+   even dimmed, and hovering restores the card in full, so nothing is ever merely
+   unreadable: you dim what you are not doing, and it comes back when you look. */
+.cov-item.claim-taken {
+  border-left-color: var(--claim-taken-rail);
+  background: var(--claim-taken-surface);
+  opacity: var(--claim-taken-dim);
+  filter: saturate(var(--claim-taken-saturation));
+}
+.cov-item.claim-taken:hover {
+  opacity: 1;
+  filter: none;
+}
+
+.cov-detail {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.reference-link { font-size: 13px; font-weight: 500; }
+
+/* --- Chain suggestions (Capo's signature block) --------------------------
+   The one thing Capo has that the brand site does not, so it wears the brand's
+   own mark: the eyebrow rule, a red rail, and red discs. The numbering is real
+   information (authored order of the next hops), not ornament. */
+.unlocked {
+  margin-top: 14px;
+  padding: 12px 0 0 14px;
+  border-top: 1px solid var(--border);
+  border-left: 2px solid var(--accent);
+  margin-left: -16px;
+  padding-left: 14px;
+}
+.unlocked-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-family: var(--font-stencil);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+.unlocked-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.unlocked-entry {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 9px 11px;
+  background: var(--surface);
+  transition: border-color var(--transition), background var(--transition);
+}
+.unlocked-entry:hover { border-color: var(--accent-dim); background: var(--surface-hover); }
+/* Everything right of the number. The head row holds the identity and the controls;
+   the rationale sits under it and therefore spans this full width. */
+.unlocked-body { flex: 1; min-width: 0; }
+.unlocked-entry-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.unlocked-num {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-on);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+.unlocked-main { flex: 1; min-width: 0; }
+.unlocked-name {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+.unlocked-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.unlocked-goto {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+}
+.unlocked-goto:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-text); }
+
+/* WHY a chain suggestion exists: the authored rationale for that edge. Always
+   visible so the tester can judge the hop at a glance, but deliberately secondary
+   to the test case, so a long suggestion list never reads as clutter. */
+/* The rationale, set as a labelled note.
+   43 of the 45 authored WSTG rationales are longer than a line and the median is
+   128 characters, so WRAPPING is the normal case, not the exception — and it was
+   the case that broke. Two things were wrong. The label was #808080 against body
+   text at #999999, near enough the same grey that the pair read as one block
+   rather than a label and a sentence. And with the label inline, line two wrapped
+   back underneath it, so there was no column for the eye to follow down.
+
+   Both are fixed by structure rather than by colour: the label and the sentence are
+   separate columns (a hanging indent), so every line of the sentence starts at the
+   same place and the label sits clear of it. The label then separates on four axes
+   without adding any noise to a block that already carries a red rail and a red
+   disc — size, case, tracking and weight — which is why it can stay quiet and grey
+   and still read as a label. */
+.chain-why {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  /* Room above, so the note is separated from the finding it belongs to instead of
+     crowding the line above it. */
+  margin: 10px 0 1px;
+  /* No measure. A max-width here capped the sentence well short of the card and
+     left the right half of every suggestion empty — and because the font-size sits
+     on the child, a `ch` cap resolved against the inherited 14px and came out
+     narrower still. The entry's own column is the only thing that should decide
+     where a line breaks, so the sentence wraps at the card's edge like the title
+     above it. */
+}
+.chain-why .chain-why-label {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  /* Keeps "Rationale:" whole: it is a column, not part of the sentence. */
+  white-space: nowrap;
+}
+.chain-why .chain-why-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  /* Loose enough that three wrapped lines stay easy to track. */
+  line-height: 1.6;
+  /* Brighter than the label, and brighter than the sentence used to be: this is the
+     content, and it is what has to be comfortable to read. */
+  color: var(--text-secondary);
+  text-wrap: pretty;
+}
+
+/* Where "Go to" lands: flash the destination card so the jump is visible. */
+.jump-flash {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-lg);
+}
+
+/* --- Notes --------------------------------------------------------------- */
+/* Notes are free-form prose that often runs long, so let the tester drag the
+   editor taller. Vertical only: the layout owns the width, so a horizontal drag
+   would only fight it. The floor is the natural `rows=3` height. */
+.notes-input {
+  resize: vertical;
+  min-height: 72px;
+  font-family: var(--font-sans);
+  line-height: 1.5;
+}
+.notes-reminder {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--tone-amber-fg);
+  background: var(--tone-amber-bg);
+  border: 1px solid var(--tone-amber-bd);
+  border-radius: var(--radius);
+}
+.notes-ack {
+  border: 1px solid var(--tone-amber-bd);
+  background: var(--tone-amber-bg);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+.notes-ack .policy-text { white-space: pre-wrap; font-size: 13px; line-height: 1.5; }
+.notes-policy-view { margin: 0 0 8px; }
+.notes-policy-view .policy-text {
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.5;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-sunken);
+  border-radius: var(--radius);
+  padding: 12px;
+  color: var(--text-secondary);
+}
+.link-button {
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: underline;
+  width: auto;
+}
+.link-button:hover { color: var(--accent-hi); background: none; }
+
+/* --- Live indicator / banner --------------------------------------------- */
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  background: var(--text-muted);
+}
+.live-dot.on { background: var(--tone-green-fg); box-shadow: 0 0 0 3px var(--tone-green-bg); }
+.banner {
+  background: var(--accent-wash);
+  border: 1px solid var(--accent-dim);
+  border-left: 2px solid var(--accent);
+  color: var(--text-secondary);
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+.banner strong { color: var(--text-primary); }
+
+/* --- Danger zone --------------------------------------------------------- */
+.danger-zone { border-left: 2px solid var(--accent); }
+
+/* --- Members / users ----------------------------------------------------- */
+.member-row, .user-row {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  align-items: flex-start;
+}
+.member-row:last-child, .user-row:last-child { border-bottom: none; }
+.search-results {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface-sunken);
+}
+.search-result {
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  padding: 9px 11px;
+  cursor: pointer;
+}
+.search-result:last-child { border-bottom: none; }
+.search-result:hover:not(:disabled) { background: var(--surface-hover); }
+
+/* --- Chips (registration allowlists) ------------------------------------- */
+.chip-list { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 4px 6px 4px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.chip-remove {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 4px;
+  width: auto;
+}
+.chip-remove:hover:not(:disabled) { color: var(--accent-text); background: none; }
+.chip-remove:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* --- Audit log ----------------------------------------------------------- */
+.audit-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.audit-table thead th {
+  text-align: left;
+  font-family: var(--font-stencil);
+  font-weight: 700;
+  color: var(--text-muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  padding: 0 12px 10px;
+  border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+.audit-table tbody td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  color: var(--text-secondary);
+}
+.audit-table tbody tr:last-child td { border-bottom: none; }
+.audit-table tbody tr:hover td { background: var(--surface-raised); }
+.audit-time {
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.detail-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.detail-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.detail-key {
+  color: var(--text-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.detail-val { font-weight: 600; color: var(--text-primary); word-break: break-word; font-family: var(--font-mono); font-size: 11px; }

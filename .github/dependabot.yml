@@ -1,0 +1,38 @@
+# Dependabot — SECURITY updates only (no routine version bumps).
+#
+# Rationale: continuous CVE coverage in dependencies between active-development
+# bursts, without PR noise from routine minor/patch version updates.
+#
+# How this achieves "security-only":
+#   * `open-pull-requests-limit: 0` DISABLES routine version-update PRs for the
+#     ecosystem (documented Dependabot behavior). Dependabot SECURITY updates are
+#     NOT subject to this limit, so PRs for dependencies with known
+#     vulnerabilities still open — they just inherit the labels below.
+#   * Security updates themselves are switched on in the GitHub UI, not here
+#     (repo Settings → Code security → Dependabot alerts + Dependabot security
+#     updates). This file scopes the ecosystems and labels the resulting PRs; it
+#     does not, on its own, enable security updates.
+#
+# A `schedule` is required by the config schema even though limit 0 means no
+# routine PRs are ever opened on that schedule.
+version: 2
+updates:
+  # Python backend — requirements.txt / requirements-dev.txt live at the repo root.
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    labels:
+      - "dependencies"
+      - "security"
+
+  # npm frontend.
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    labels:
+      - "dependencies"
+      - "security"

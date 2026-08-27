@@ -1,0 +1,72 @@
+# Capo — PRODUCTION stack (secure-by-default, fail-closed).
+#
+#   1. make generate-secrets      # writes .env.prod with strong random secrets
+#   2. edit .env.prod             # set SITE_ADDRESS, CADDY_TLS, BACKEND_CORS_ORIGINS,
+#                                 #   and the registration posture
+#   3. docker compose -f docker-compose.prod.yml run --rm api \
+#          python -m manage create-root you@example.com
+#   4. docker compose -f docker-compose.prod.yml up -d --build
+#
+# This stack serves the BUILT static frontend behind Caddy with auto-HTTPS; it
+# contains no Vite dev server and no dev CORS origin. See DEPLOY.md.
+name: capo-prod
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    # No host port: the database is reachable only on the internal network.
+    env_file: .env.prod
+    volumes:
+      - capo_prod_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-capo} -d $${POSTGRES_DB:-capo}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: base
+    restart: unless-stopped
+    # Fail-closed production entrypoint (preflight → migrate → root check → serve).
+    entrypoint: ["/app/entrypoint.prod.sh"]
+    command: ["serve"]
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env.prod
+    environment:
+      # Fixed, non-secret production wiring (overrides anything in .env.prod).
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      COOKIE_SECURE: "true"
+      COOKIE_SAMESITE: "lax"
+      # Defense-in-depth: refuse to serve on insecure config even if launched
+      # outside the entrypoint.
+      ENFORCE_SECURE_CONFIG: "true"
+    # No host port: only Caddy reaches the API, on the internal network.
+
+  caddy:
+    build:
+      context: .
+      dockerfile: deploy/Caddy.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - api
+    # SITE_ADDRESS + CADDY_TLS come from .env.prod and drive auto-HTTPS.
+    env_file: .env.prod
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - capo_caddy_data:/data
+      - capo_caddy_config:/config
+
+volumes:
+  capo_prod_pgdata:
+  capo_caddy_data:
+  capo_caddy_config:

@@ -1,0 +1,26 @@
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/node_modules/
+.git/
+.gitignore
+.env
+.env.*
+.venv/
+venv/
+frontend/dist/
+frontend/coverage/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+
+# Local editor tooling and scratch artifacts (never needed in an image).
+.idea/
+.vscode/
+.DS_Store
+*.local
+*.bak
+*.orig
+*.tmp
+*.swp
+scratch/

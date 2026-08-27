@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.eggs/
+
+# Tooling caches
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.DS_Store
+._*
+.idea/
+.vscode/
+
+# Node / frontend build
+node_modules/
+dist/
+coverage/
+*.log
+
+# Local editor tooling and scratch artifacts. These are per-developer and
+# must never land in a public release. Kept in the repo ignore file rather than a
+# personal global one, so a fresh clone is covered too.
+*.local
+*.bak
+*.orig
+*.tmp
+*.swp
+scratch/

@@ -1,0 +1,17 @@
+node_modules
+dist
+coverage
+.git
+*.log
+.DS_Store
+
+# Local editor tooling and scratch artifacts (never needed in an image).
+.idea/
+.vscode/
+.DS_Store
+*.local
+*.bak
+*.orig
+*.tmp
+*.swp
+scratch/
