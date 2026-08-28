@@ -1,4 +1,4 @@
-![Capo](docs/logo.png)
+![Capo](docs/logo.jpg)
 
 # Capo
 
