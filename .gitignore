@@ -37,3 +37,18 @@ coverage/
 *.tmp
 *.swp
 scratch/
+
+# Local databases, dumps and engagement exports. This tool handles real client
+# engagement data, so these are ignored by default and must never reach the
+# public repo. Add an intentional fixture with `git add -f <path>`.
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sql
+*.dump
+*.csv
+*.xlsx
+exports/
