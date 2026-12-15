@@ -24,7 +24,11 @@ python-multipart==0.0.31
 
 # Auth: password hashing (argon2id) and JWTs
 argon2-cffi==23.1.0
-PyJWT==2.13.0  # 2.13.0 clears PYSEC-2026-175..179
+# 2.15.0+ is required: PYSEC-2026-4141 and PYSEC-2026-4183 are only fixed there,
+# and GHSA-42vr-xj54-vc7v covers everything up to and including 2.14.0.
+# GHSA-gvp8-978c-rx2q (options-dict mutation) has no patched release; its
+# vulnerable range ends at 2.13.0, so moving past it is the fix.
+PyJWT==2.15.1
 email-validator==2.2.0
 
 # WebSockets
