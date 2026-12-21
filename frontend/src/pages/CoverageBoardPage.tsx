@@ -35,7 +35,8 @@ export function CoverageBoardPage() {
   const methodologies = useMethodologies()
   const update = useUpdateCoverageItem(id)
   const bootstrap = useBootstrap(id)
-  const socket = useCoverageSocket(id)
+  // No live channel once access is gone (the engagement query errors).
+  const socket = useCoverageSocket(id, { enabled: !engagement.error })
   const notesPolicy = useNotesPolicy().data
   const membersQ = useMembers(id)
 

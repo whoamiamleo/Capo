@@ -695,6 +695,15 @@ label { display: block; font-size: 12px; color: var(--text-secondary); margin-bo
   border: 1px solid var(--tone-amber-bd);
   border-radius: var(--radius);
 }
+.notes-conflict {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--tone-amber-fg);
+  background: var(--tone-amber-bg);
+  border: 1px solid var(--tone-amber-bd);
+  border-radius: var(--radius);
+}
 .notes-ack {
   border: 1px solid var(--tone-amber-bd);
   background: var(--tone-amber-bg);

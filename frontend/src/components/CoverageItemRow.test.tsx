@@ -503,3 +503,56 @@ describe('the stylesheet spends the card surface on claim state, not pwned', () 
     expect(css).not.toMatch(/--claim-[\w-]*(?:rail|wash):\s*#2dd4bf/)
   })
 })
+
+describe('CoverageItemRow — notes follow the server', () => {
+  const renderRow = (notes: string | null) => {
+    const props = {
+      testCase: fixtures.testCase,
+      currentUserId: ids.user,
+      onUpdate: () => {},
+      pending: false,
+    }
+    const view = render(<CoverageItemRow item={{ ...fixtures.coverageItem, notes }} {...props} />)
+    return {
+      ...view,
+      serverNotes: (next: string | null) =>
+        view.rerender(<CoverageItemRow item={{ ...fixtures.coverageItem, notes: next }} {...props} />),
+    }
+  }
+
+  it('shows a teammate’s new note when there is no local edit', async () => {
+    const user = userEvent.setup()
+    const { serverNotes } = renderRow('first')
+    await user.click(screen.getByRole('button', { name: 'Details' }))
+    serverNotes('teammate wrote this')
+    expect(screen.getByLabelText('Notes')).toHaveValue('teammate wrote this')
+    expect(screen.queryByText(/updated these notes/i)).toBeNull()
+  })
+
+  it('keeps an unsaved local edit, flags the remote change, and can load it', async () => {
+    const user = userEvent.setup()
+    const { serverNotes } = renderRow('first')
+    await user.click(screen.getByRole('button', { name: 'Details' }))
+    await user.clear(screen.getByLabelText('Notes'))
+    await user.type(screen.getByLabelText('Notes'), 'my draft')
+    serverNotes('teammate wrote this')
+
+    expect(screen.getByLabelText('Notes')).toHaveValue('my draft')
+    expect(screen.getByText(/updated these notes/i)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Load latest' }))
+    expect(screen.getByLabelText('Notes')).toHaveValue('teammate wrote this')
+    expect(screen.queryByText(/updated these notes/i)).toBeNull()
+  })
+
+  it('clears the notice once the local draft is saved', async () => {
+    const user = userEvent.setup()
+    const { serverNotes } = renderRow('first')
+    await user.click(screen.getByRole('button', { name: 'Details' }))
+    await user.type(screen.getByLabelText('Notes'), ' plus mine')
+    serverNotes('teammate wrote this')
+    expect(screen.getByText(/updated these notes/i)).toBeInTheDocument()
+    serverNotes('first plus mine') // our save landed
+    expect(screen.queryByText(/updated these notes/i)).toBeNull()
+    expect(screen.getByLabelText('Notes')).toHaveValue('first plus mine')
+  })
+})

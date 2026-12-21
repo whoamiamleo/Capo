@@ -31,7 +31,18 @@ export function CoverageItemRow({
   suggestions,
 }: Props) {
   const [open, setOpen] = useState(false)
-  const [notes, setNotes] = useState(item.notes ?? '')
+  const serverNotes = item.notes ?? ''
+  const [notes, setNotes] = useState(serverNotes)
+  // The server value the draft was last in step with. When the server moves on
+  // (a teammate saved, or our own save landed), an untouched draft follows it.
+  // A draft with unsaved edits is kept, and the change is flagged instead, so
+  // neither side's text is lost silently.
+  const [base, setBase] = useState(serverNotes)
+  if (serverNotes !== base && (notes === base || notes === serverNotes)) {
+    setBase(serverNotes)
+    setNotes(serverNotes)
+  }
+  const remoteChanged = serverNotes !== base
 
   // Only ever render the reference as a link if it is a safe http(s) URL. The
   // server guarantees this, but React does not sanitize hrefs, so a bad value must
@@ -130,9 +141,23 @@ export function CoverageItemRow({
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                 />
+                {remoteChanged && (
+                  <p className="notes-conflict" role="status">
+                    A teammate updated these notes while you were editing.{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotes(serverNotes)
+                        setBase(serverNotes)
+                      }}
+                    >
+                      Load latest
+                    </button>
+                  </p>
+                )}
                 <div style={{ marginTop: 6 }}>
                   <button
-                    disabled={pending || notes === (item.notes ?? '')}
+                    disabled={pending || notes === serverNotes}
                     onClick={() => onUpdate({ notes })}
                   >
                     Save notes

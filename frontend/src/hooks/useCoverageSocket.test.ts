@@ -110,4 +110,87 @@ describe('useCoverageSocket', () => {
     renderHook(() => useCoverageSocket(ids.engagementAlt), { wrapper })
     expect(lastSocket()?.url).toContain(`/ws/engagements/${ids.engagementAlt}/coverage`)
   })
+
+  describe('reconnecting', () => {
+    const closeWith = (code: number) =>
+      act(() => lastSocket()?.onclose?.({ code } as CloseEvent))
+
+    it('backs off exponentially while the server stays unreachable, capped at 30s', () => {
+      vi.useFakeTimers()
+      vi.spyOn(Math, 'random').mockReturnValue(0.5) // no jitter
+      try {
+        vi.stubGlobal('WebSocket', FakeWebSocket)
+        const { wrapper } = hookWrapper()
+        renderHook(() => useCoverageSocket(ids.engagement), { wrapper })
+        const expected = [1000, 2000, 4000, 8000, 16000, 30000, 30000]
+        for (const delay of expected) {
+          const before = sockets.length
+          closeWith(1006)
+          act(() => vi.advanceTimersByTime(delay - 1))
+          expect(sockets.length).toBe(before)
+          act(() => vi.advanceTimersByTime(1))
+          expect(sockets.length).toBe(before + 1)
+        }
+      } finally {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+      }
+    })
+
+    it('starts over at a short delay once a connection succeeds', () => {
+      vi.useFakeTimers()
+      vi.spyOn(Math, 'random').mockReturnValue(0.5)
+      try {
+        vi.stubGlobal('WebSocket', FakeWebSocket)
+        const { wrapper } = hookWrapper()
+        renderHook(() => useCoverageSocket(ids.engagement), { wrapper })
+        closeWith(1006)
+        act(() => vi.advanceTimersByTime(1000))
+        closeWith(1006)
+        act(() => vi.advanceTimersByTime(2000))
+        act(() => lastSocket()?.onopen?.(new Event('open')))
+        const before = sockets.length
+        closeWith(1006)
+        act(() => vi.advanceTimersByTime(1000))
+        expect(sockets.length).toBe(before + 1)
+      } finally {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+      }
+    })
+
+    it('stops reconnecting when the server revokes access, and rechecks access', () => {
+      vi.useFakeTimers()
+      try {
+        vi.stubGlobal('WebSocket', FakeWebSocket)
+        const { wrapper, client } = hookWrapper()
+        const invalidate = vi.spyOn(client, 'invalidateQueries')
+        renderHook(() => useCoverageSocket(ids.engagement), { wrapper })
+        act(() => lastSocket()?.onopen?.(new Event('open')))
+        const before = sockets.length
+        closeWith(1008)
+        act(() => vi.advanceTimersByTime(120_000))
+        expect(sockets.length).toBe(before)
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ['engagement', ids.engagement] })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('rechecks access after a dropped connection, so lost access is noticed', () => {
+      vi.stubGlobal('WebSocket', FakeWebSocket)
+      const { wrapper, client } = hookWrapper()
+      const invalidate = vi.spyOn(client, 'invalidateQueries')
+      renderHook(() => useCoverageSocket(ids.engagement), { wrapper })
+      closeWith(1006)
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['engagement', ids.engagement] })
+    })
+
+    it('opens no socket while disabled', () => {
+      vi.stubGlobal('WebSocket', FakeWebSocket)
+      const { wrapper } = hookWrapper()
+      renderHook(() => useCoverageSocket(ids.engagement, { enabled: false }), { wrapper })
+      expect(sockets).toHaveLength(0)
+    })
+  })
 })
