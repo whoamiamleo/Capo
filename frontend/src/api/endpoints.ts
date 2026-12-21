@@ -23,6 +23,31 @@ import type {
   UserSearchResult,
 } from './types'
 
+// The server caps one page at this many rows (MAX_PAGE_LIMIT).
+const PAGE_SIZE = 500
+
+/**
+ * Read every page of a list endpoint. Lists the UI treats as complete (the
+ * board, the catalogue) must not stop at one page, or a large engagement or
+ * catalogue silently loses rows. A row that shifts pages mid-read (it was
+ * updated) is kept once.
+ */
+async function getAll<T extends { id: string }>(path: string): Promise<T[]> {
+  const sep = path.includes('?') ? '&' : '?'
+  const seen = new Set<string>()
+  const out: T[] = []
+  for (let skip = 0; ; skip += PAGE_SIZE) {
+    const page = await api.get<T[]>(`${path}${sep}skip=${skip}&limit=${PAGE_SIZE}`)
+    for (const row of page) {
+      if (!seen.has(row.id)) {
+        seen.add(row.id)
+        out.push(row)
+      }
+    }
+    if (page.length < PAGE_SIZE) return out
+  }
+}
+
 // --- Auth ------------------------------------------------------------------
 export const auth = {
   me: () => api.get<User>('/auth/me'),
@@ -102,7 +127,7 @@ export const usersAdmin = {
 
 // --- Engagements -----------------------------------------------------------
 export const engagements = {
-  list: () => api.get<Engagement[]>('/engagements'),
+  list: () => getAll<Engagement>('/engagements'),
   get: (id: string) => api.get<Engagement>(`/engagements/${id}`),
   create: (input: {
     client_name: string
@@ -150,7 +175,7 @@ export interface CoverageItemPatch {
 
 export const coverage = {
   list: (engagementId: string) =>
-    api.get<CoverageItem[]>(`/coverage-items?engagement_id=${engagementId}`),
+    getAll<CoverageItem>(`/coverage-items?engagement_id=${engagementId}`),
   update: (id: string, patch: CoverageItemPatch) =>
     api.patch<CoverageItem>(`/coverage-items/${id}`, patch),
   remove: (id: string) => api.del<void>(`/coverage-items/${id}`),
@@ -158,8 +183,8 @@ export const coverage = {
 
 // --- Catalogue (shared) ----------------------------------------------------
 export const catalogue = {
-  methodologies: () => api.get<Methodology[]>('/methodologies'),
-  testCases: () => api.get<TestCase[]>('/test-cases?limit=500'),
+  methodologies: () => getAll<Methodology>('/methodologies'),
+  testCases: () => getAll<TestCase>('/test-cases'),
   // Root-only methodology import (multipart file upload). `confirm` proceeds past
   // the in-use-conflict guard (409).
   importMethodology: (file: File, confirm = false) => {

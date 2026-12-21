@@ -154,7 +154,10 @@ async def list_methodologies(
     db: AsyncSession, skip: int = 0, limit: int = 100
 ) -> list[Methodology]:
     result = await db.execute(
-        select(Methodology).order_by(Methodology.name).offset(skip).limit(limit)
+        select(Methodology)
+        .order_by(Methodology.name, Methodology.version, Methodology.id)
+        .offset(skip)
+        .limit(limit)
     )
     return list(result.scalars().all())
 
@@ -315,7 +318,7 @@ async def list_test_cases(
     # data), with name as a stable final tiebreaker.
     query = (
         query.order_by(
-            TestCase.category_order, TestCase.order_index, TestCase.name
+            TestCase.category_order, TestCase.order_index, TestCase.name, TestCase.id
         )
         .offset(skip)
         .limit(limit)

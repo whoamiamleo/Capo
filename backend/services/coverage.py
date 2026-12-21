@@ -154,7 +154,9 @@ async def list_coverage_items(
         query = query.where(CoverageItem.assigned_to == assigned_to)
     if status_filter is not None:
         query = query.where(CoverageItem.status == status_filter)
-    query = query.order_by(CoverageItem.timestamp.desc()).offset(skip).limit(limit)
+    # id breaks ties (a bootstrap stamps many rows at once), so the order is
+    # total and paging never repeats or skips a row.
+    query = query.order_by(CoverageItem.timestamp.desc(), CoverageItem.id).offset(skip).limit(limit)
     result = await db.execute(query)
     return list(result.scalars().all())
 

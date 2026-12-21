@@ -104,7 +104,7 @@ async def list_engagements(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[Engagement]:
-    query = select(Engagement).order_by(Engagement.created_at.desc())
+    query = select(Engagement).order_by(Engagement.created_at.desc(), Engagement.id)
     # Root/admins see the whole instance; everyone else only their memberships
     # (which, for a creator, includes the engagements they created).
     if not authz.is_instance_admin(user):
