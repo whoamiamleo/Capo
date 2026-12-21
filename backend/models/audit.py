@@ -33,6 +33,11 @@ class AuditEventType(str, Enum):
     USER_DELETED = "user_deleted"
     # Engagement governance
     OWNERSHIP_TRANSFERRED = "ownership_transferred"
+    MEMBER_ADDED = "member_added"
+    MEMBER_REMOVED = "member_removed"
+    MANAGER_GRANTED = "manager_granted"
+    MANAGER_REVOKED = "manager_revoked"
+    ENGAGEMENT_DELETED = "engagement_deleted"
     # Registration front door
     REGISTRATION_ALLOWED = "registration_allowed"
     REGISTRATION_DUPLICATE = "registration_duplicate"

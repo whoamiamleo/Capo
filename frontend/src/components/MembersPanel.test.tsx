@@ -143,4 +143,48 @@ describe('MembersPanel', () => {
     expect(plainRow.queryByText('owner')).toBeNull()
     expect(plainRow.getByText('consultant')).toBeInTheDocument()
   })
+
+  it('a non-owner manager cannot unseat another manager, but can remove a plain member', async () => {
+    installFetchMock([
+      {
+        method: 'GET',
+        url: `/api/v1/engagements/${EID}/members`,
+        json: [
+          owner,
+          member({ user_id: ME, name: 'Me', role: 'lead', user_role: 'lead', is_manager: true }),
+          member({ user_id: DEPUTY, name: 'Deputy', role: 'lead', user_role: 'lead', is_manager: true }),
+          member({ user_id: 'plain-uuid', name: 'Plain', user_role: 'consultant' }),
+        ],
+      },
+    ])
+    renderWithProviders(
+      <MembersPanel engagementId={EID} ownerId={OWNER} currentUserId={ME} currentUserRole="lead" />,
+    )
+
+    const deputyRow = within((await screen.findByText('Deputy')).closest('.member-row') as HTMLElement)
+    const plainRow = within(screen.getByText('Plain').closest('.member-row') as HTMLElement)
+    expect(deputyRow.queryByRole('button', { name: 'Revoke manager' })).toBeNull()
+    expect(deputyRow.queryByRole('button', { name: 'Remove' })).toBeNull()
+    expect(plainRow.getByRole('button', { name: 'Remove' })).toBeInTheDocument()
+  })
+
+  it('the owner can revoke and remove another manager', async () => {
+    installFetchMock([
+      {
+        method: 'GET',
+        url: `/api/v1/engagements/${EID}/members`,
+        json: [
+          owner,
+          member({ user_id: DEPUTY, name: 'Deputy', role: 'lead', user_role: 'lead', is_manager: true }),
+        ],
+      },
+    ])
+    renderWithProviders(
+      <MembersPanel engagementId={EID} ownerId={OWNER} currentUserId={OWNER} currentUserRole="lead" />,
+    )
+
+    const deputyRow = within((await screen.findByText('Deputy')).closest('.member-row') as HTMLElement)
+    expect(deputyRow.getByRole('button', { name: 'Revoke manager' })).toBeInTheDocument()
+    expect(deputyRow.getByRole('button', { name: 'Remove' })).toBeInTheDocument()
+  })
 })

@@ -224,4 +224,17 @@ describe('CoverageBoardPage — one card per test case', () => {
     await screen.findByRole('heading', { name: 'AcmeCorp' })
     expect(screen.queryByRole('button', { name: 'Delete engagement' })).toBeNull()
   })
+
+  it('offers bootstrap to the owner', async () => {
+    mockBoard([]) // fixtures.user is the owner (created_by)
+    renderWithProviders(<AppRoutes />, { route: `/engagements/${ids.engagement}` })
+    expect(await screen.findByRole('button', { name: 'Bootstrap coverage' })).toBeInTheDocument()
+  })
+
+  it('does not offer bootstrap to a plain member, and says who can', async () => {
+    mockBoard([], [], { ...fixtures.user, id: 'not-the-owner', role: 'consultant' })
+    renderWithProviders(<AppRoutes />, { route: `/engagements/${ids.engagement}` })
+    expect(await screen.findByText(/ask an engagement manager/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Bootstrap coverage' })).toBeNull()
+  })
 })

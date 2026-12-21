@@ -112,6 +112,31 @@ describe('AuditLogPage', () => {
   })
 })
 
+describe('AuditLogPage — event type filter', () => {
+  // Mirrors backend AuditEventType. Every recorded type must be filterable.
+  const BACKEND_EVENT_TYPES = [
+    'login_success', 'login_failure', 'logout',
+    'role_change', 'user_created', 'user_deleted',
+    'ownership_transferred', 'member_added', 'member_removed',
+    'manager_granted', 'manager_revoked', 'engagement_deleted',
+    'registration_allowed', 'registration_duplicate', 'registration_rejected',
+    'email_verified', 'verification_resent', 'email_send_failed',
+    'password_reset_requested', 'verification_link_issued', 'password_reset', 'password_changed',
+    'settings_changed', 'create_root', 'catalogue_changed', 'rate_limit_triggered',
+  ]
+
+  it('offers every backend event type as a filter option', async () => {
+    installFetchMock([{ method: 'GET', url: '/api/v1/audit', json: [] }])
+    renderWithProviders(<AuditLogPage />)
+    const select = await screen.findByLabelText('Filter by event type')
+    const offered = within(select)
+      .getAllByRole('option')
+      .map((o) => (o as HTMLOptionElement).value)
+      .filter(Boolean)
+    expect(offered.sort()).toEqual([...BACKEND_EVENT_TYPES].sort())
+  })
+})
+
 describe('RequireRoot — audit viewer is root-only', () => {
   const mountAt = (role: UserRole) => {
     installFetchMock([

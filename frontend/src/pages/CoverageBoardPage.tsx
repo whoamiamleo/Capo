@@ -9,6 +9,7 @@ import {
   useCoverageItems,
   useCoverageSummary,
   useEngagement,
+  useMembers,
   useMethodologies,
   useNotesPolicy,
   useTestCaseMap,
@@ -36,6 +37,7 @@ export function CoverageBoardPage() {
   const bootstrap = useBootstrap(id)
   const socket = useCoverageSocket(id)
   const notesPolicy = useNotesPolicy().data
+  const membersQ = useMembers(id)
 
   const [methodologyId, setMethodologyId] = useState('')
 
@@ -65,6 +67,14 @@ export function CoverageBoardPage() {
   }
 
   const currentUserId = me.data?.id ?? ''
+  // Bootstrapping is a manager action (owner, granted manager, or instance
+  // admin/root). Mirrors the server gate, which remains the enforcement point.
+  const myMembership = (membersQ.data ?? []).find((m) => m.user_id === currentUserId)
+  const canManage =
+    me.data?.role === 'admin' ||
+    me.data?.role === 'root' ||
+    currentUserId === engagement.data?.created_by ||
+    (myMembership?.is_manager ?? false)
   const chosenMethodology = methodologyId || methodologies.data?.[0]?.id || ''
 
   return (
@@ -125,7 +135,14 @@ export function CoverageBoardPage() {
 
         {items.isLoading && <Spinner />}
 
-        {items.data && items.data.length === 0 && (
+        {items.data && items.data.length === 0 && !canManage && (
+          <p className="muted">
+            No coverage items yet. Ask an engagement manager to bootstrap it against a
+            methodology.
+          </p>
+        )}
+
+        {items.data && items.data.length === 0 && canManage && (
           <div className="stack">
             <p className="muted">
               No coverage items yet. Bootstrap this engagement against a methodology to

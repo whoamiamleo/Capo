@@ -180,15 +180,32 @@ async def _engagement_owner(
     )
 
 
+async def _ensure_may_unseat_manager(
+    db: AsyncSession, actor: User, engagement_id: uuid.UUID
+) -> None:
+    """Raise 403 unless ``actor`` may revoke or remove a manager.
+
+    Managers run the crew, so they cannot unseat one another. Only the owner or
+    an instance admin/root may take a manager's right away or remove a manager.
+    """
+    if is_instance_admin(actor) or actor.id == await _engagement_owner(db, engagement_id):
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Only the engagement owner or an admin may revoke or remove a manager",
+    )
+
+
 async def remove_member(
-    db: AsyncSession, engagement_id: uuid.UUID, user_id: uuid.UUID
+    db: AsyncSession, engagement_id: uuid.UUID, user_id: uuid.UUID, *, actor: User
 ) -> None:
     """Remove a member.
 
     The engagement **owner** (``created_by``) is protected and cannot be removed
     while they own the engagement. Because the owner is always a member-manager,
-    this also guarantees the engagement never loses its last member or manager —
-    making the old last-member/last-manager guards unnecessary.
+    this also guarantees the engagement never loses its last member or manager.
+    Removing a member who holds the manager right is reserved to the owner and
+    instance admins/root.
     """
     membership = await db.get(
         EngagementMember, {"engagement_id": engagement_id, "user_id": user_id}
@@ -202,6 +219,8 @@ async def remove_member(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cannot remove the engagement owner",
         )
+    if membership.is_manager:
+        await _ensure_may_unseat_manager(db, actor, engagement_id)
     await db.delete(membership)
     await db.flush()
 
@@ -212,6 +231,7 @@ async def set_manager(
     user_id: uuid.UUID,
     *,
     grant: bool,
+    actor: User,
 ) -> EngagementMember:
     """Grant or revoke the manager right on an existing membership.
 
@@ -220,6 +240,7 @@ async def set_manager(
       cannot be promoted to manage an engagement — 422 otherwise.
     * The engagement **owner**'s manager right is protected and cannot be
       revoked while they own the engagement — 409 otherwise.
+    * Revoking is reserved to the owner and instance admins/root, 403 otherwise.
     """
     membership = await db.get(
         EngagementMember, {"engagement_id": engagement_id, "user_id": user_id}
@@ -247,6 +268,7 @@ async def set_manager(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Cannot revoke the engagement owner's manager right",
             )
+        await _ensure_may_unseat_manager(db, actor, engagement_id)
         membership.is_manager = False
 
     await db.flush()

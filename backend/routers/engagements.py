@@ -46,6 +46,40 @@ from services import coverage as coverage_service
 router = APIRouter(prefix="/engagements", tags=["engagements"])
 
 
+async def _audit_engagement_change(
+    db: AsyncSession,
+    request: Request,
+    *,
+    event_type: AuditEventType,
+    actor: User,
+    engagement_id: uuid.UUID,
+    client_name: str,
+    target_id: uuid.UUID | None = None,
+) -> None:
+    """Commit the change, then record it.
+
+    The audit write runs in its own session, so committing first means a record
+    only ever describes a change that is durable. A change that fails or is
+    refused never reaches this point and leaves no success record.
+    """
+    target = await db.get(User, target_id) if target_id else None
+    target_email = await audit.email_for(db, target_id) if target_id else None
+    actor_email = await audit.email_for(db, actor.id)
+    await db.commit()
+    await audit.record(
+        event_type=event_type,
+        actor_id=actor.id,
+        actor_email=actor_email,
+        actor_name=actor.name,
+        target_id=target_id,
+        target_email=target_email,
+        target_name=target.name if target else None,
+        outcome=AuditOutcome.SUCCESS,
+        source_ip=audit.client_ip(request),
+        detail={"engagement_id": str(engagement_id), "client_name": client_name},
+    )
+
+
 @router.post("", response_model=EngagementRead, status_code=status.HTTP_201_CREATED)
 async def create_engagement(
     data: EngagementCreate,
@@ -110,13 +144,24 @@ async def update_engagement(
 
 @router.delete("/{engagement_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_engagement(
+    request: Request,
     engagement: Engagement = Depends(require_engagement_deleter),
+    actor: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """Hard-delete an engagement and (by DB cascade) all its coverage items and
-    coverage items. Owner or instance admin/root only."""
+    """Hard-delete an engagement and, by DB cascade, its memberships and coverage
+    items. Owner or instance admin/root only. Audited."""
+    engagement_id, client_name = engagement.id, engagement.client_name
     await db.delete(engagement)
     await db.flush()
+    await _audit_engagement_change(
+        db,
+        request,
+        event_type=AuditEventType.ENGAGEMENT_DELETED,
+        actor=actor,
+        engagement_id=engagement_id,
+        client_name=client_name,
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -144,13 +189,17 @@ async def transfer_ownership(
     updated = await authz.transfer_ownership(db, engagement, data.new_owner_id)
 
     new_owner = await db.get(User, updated.created_by)
+    actor_email = await audit.email_for(db, actor.id)
+    new_owner_email = await audit.email_for(db, updated.created_by)
+    # Commit before recording, so the record only ever describes a durable change.
+    await db.commit()
     await audit.record(
         event_type=AuditEventType.OWNERSHIP_TRANSFERRED,
         actor_id=actor.id,
-        actor_email=await audit.email_for(db, actor.id),
+        actor_email=actor_email,
         actor_name=actor.name,
         target_id=updated.created_by,
-        target_email=await audit.email_for(db, updated.created_by),
+        target_email=new_owner_email,
         target_name=new_owner.name if new_owner else None,
         outcome=AuditOutcome.SUCCESS,
         source_ip=audit.client_ip(request),
@@ -160,7 +209,7 @@ async def transfer_ownership(
             "old_owner_name": old_owner.name if old_owner else None,
             "old_owner_email": old_owner_email,
             "new_owner_name": new_owner.name if new_owner else None,
-            "new_owner_email": await audit.email_for(db, updated.created_by),
+            "new_owner_email": new_owner_email,
         },
     )
     return updated
@@ -207,12 +256,26 @@ async def search_members(
 )
 async def add_member(
     data: MemberAdd,
+    request: Request,
     engagement: Engagement = Depends(require_engagement_manager),
+    actor: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     # Adding a member never confers management — that is a separate, explicit
     # grant (PUT .../manager), even for a global lead.
-    return await authz.add_member(db, engagement.id, data.user_id, role=data.role)
+    already = await authz.is_member(db, data.user_id, engagement.id)
+    membership = await authz.add_member(db, engagement.id, data.user_id, role=data.role)
+    if not already:
+        await _audit_engagement_change(
+            db,
+            request,
+            event_type=AuditEventType.MEMBER_ADDED,
+            actor=actor,
+            engagement_id=engagement.id,
+            client_name=engagement.client_name,
+            target_id=data.user_id,
+        )
+    return membership
 
 
 @router.delete(
@@ -220,21 +283,46 @@ async def add_member(
 )
 async def remove_member(
     user_id: uuid.UUID,
+    request: Request,
     engagement: Engagement = Depends(require_engagement_manager),
+    actor: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    await authz.remove_member(db, engagement.id, user_id)
+    await authz.remove_member(db, engagement.id, user_id, actor=actor)
+    await _audit_engagement_change(
+        db,
+        request,
+        event_type=AuditEventType.MEMBER_REMOVED,
+        actor=actor,
+        engagement_id=engagement.id,
+        client_name=engagement.client_name,
+        target_id=user_id,
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.put("/{engagement_id}/members/{user_id}/manager", response_model=MemberRead)
 async def grant_manager(
     user_id: uuid.UUID,
+    request: Request,
     engagement: Engagement = Depends(require_engagement_manager),
+    actor: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Grant the engagement-manager right to an existing (lead) member."""
-    return await authz.set_manager(db, engagement.id, user_id, grant=True)
+    """Grant the engagement-manager right to an existing (lead) member. Audited."""
+    membership = await authz.set_manager(
+        db, engagement.id, user_id, grant=True, actor=actor
+    )
+    await _audit_engagement_change(
+        db,
+        request,
+        event_type=AuditEventType.MANAGER_GRANTED,
+        actor=actor,
+        engagement_id=engagement.id,
+        client_name=engagement.client_name,
+        target_id=user_id,
+    )
+    return membership
 
 
 @router.delete(
@@ -242,8 +330,22 @@ async def grant_manager(
 )
 async def revoke_manager(
     user_id: uuid.UUID,
+    request: Request,
     engagement: Engagement = Depends(require_engagement_manager),
+    actor: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Revoke the engagement-manager right from a member."""
-    return await authz.set_manager(db, engagement.id, user_id, grant=False)
+    """Revoke the engagement-manager right from a member. Audited."""
+    membership = await authz.set_manager(
+        db, engagement.id, user_id, grant=False, actor=actor
+    )
+    await _audit_engagement_change(
+        db,
+        request,
+        event_type=AuditEventType.MANAGER_REVOKED,
+        actor=actor,
+        engagement_id=engagement.id,
+        client_name=engagement.client_name,
+        target_id=user_id,
+    )
+    return membership

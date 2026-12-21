@@ -35,6 +35,13 @@ export function MembersPanel({ engagementId, ownerId, currentUserId, currentUser
     currentUserRole === 'admin' ||
     currentUserRole === 'root' ||
     (myMembership?.is_manager ?? false)
+  // Unseating a manager (revoking the right, or removing them) is reserved to the
+  // owner and instance admins/root, so managers cannot remove one another.
+  // Mirrors the server gate.
+  const canUnseatManager =
+    currentUserRole === 'admin' ||
+    currentUserRole === 'root' ||
+    currentUserId === ownerId
   // Transferring ownership is a higher bar than managing members: only the
   // current owner or an instance admin/root may initiate it (mirrors the server
   // gate). A plain manager cannot hand the engagement to someone else.
@@ -66,6 +73,7 @@ export function MembersPanel({ engagementId, ownerId, currentUserId, currentUser
         {list.map((m) => {
           const isOwner = m.user_id === ownerId
           const grantable = m.user_role === 'lead' || m.user_role === 'admin'
+          const editable = canManage && !isOwner && (!m.is_manager || canUnseatManager)
           return (
             <div key={m.user_id} className="member-row spread">
               <div>
@@ -85,7 +93,7 @@ export function MembersPanel({ engagementId, ownerId, currentUserId, currentUser
                 </div>
               </div>
 
-              {canManage && !isOwner && (
+              {editable && (
                 <div className="row" style={{ gap: 6 }}>
                   {m.is_manager ? (
                     <button

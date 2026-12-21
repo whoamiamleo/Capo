@@ -68,11 +68,21 @@ Two separate concepts, both enforced server-side at the chokepoint, never in the
 
 Enforced rules and their failure modes (no-existence-leak preserved):
 
-- **Create engagement** requires `lead` or `admin`. A consultant gets `403`.
+- **Create engagement** requires `lead`, `admin` or `root`. A consultant gets `403`.
 - **View or work an engagement** requires membership. Non-members get `404`. A global
-  `admin` reaches every engagement that exists.
+  `admin` reaches every engagement that exists. Working the board means setting status,
+  claiming, writing notes and assigning a card to a fellow member.
+- **Create or delete a coverage item, or bootstrap** changes the engagement's shape, so
+  it requires `admin` or the engagement manager. A member who is not a manager gets
+  `403`, checked before any duplicate check so nothing else is revealed.
 - **Manage members, grant, revoke** requires `admin` or the engagement manager. A
   non-member gets `404`, a member who is not a manager gets `403`.
+- **Revoke a manager or remove a manager** is reserved to the owner and `admin` or
+  `root`, so managers cannot unseat one another. Another manager gets `403`.
+- **Membership changes are audited.** Member add and remove, manager grant and revoke,
+  ownership transfer and engagement delete each record the actor, the target and the
+  engagement. These records are written after the change commits, so a refused or
+  rolled-back change leaves no success record.
 - **Grant manager** is refused `422` for a non-lead and `404` for a non-member.
   Removing or revoking the last manager or member is refused `409`, so an engagement
   can never be orphaned.

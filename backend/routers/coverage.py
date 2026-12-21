@@ -2,6 +2,8 @@
 
 Every route is membership-gated. ``engagement_id`` is required when listing so a
 caller can only ever see one engagement's items (and only if a member of it).
+Creating or deleting an item and bootstrapping change the engagement's shape,
+so they also need the engagement-manager right. Any member still works the board.
 Mutations broadcast the resulting state to that engagement's WebSocket
 subscribers.
 """
@@ -19,7 +21,7 @@ from database import get_db
 from dependencies import (
     get_current_user,
     require_coverage_item_access,
-    require_engagement_access,
+    require_engagement_manager,
 )
 from models.coverage_item import CoverageItem
 from models.engagement import Engagement
@@ -95,7 +97,10 @@ async def create_coverage_item(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    # Access first (non-members get 404, no existence leak), then the manager
+    # right (403), and only then anything that could reveal existing rows.
     await authz.ensure_access(db, user, data.engagement_id)
+    await authz.ensure_manager(db, user, data.engagement_id)
     await _ensure_assignee_is_member(db, data.assigned_to, data.engagement_id)
     if data.notes is not None:  # writing notes requires a policy acknowledgment
         await notes_policy.ensure_can_write_notes(db, user)
@@ -179,8 +184,11 @@ async def update_coverage_item(
 )
 async def delete_coverage_item(
     item: CoverageItem = Depends(require_coverage_item_access),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    # Access first (non-members already got 404), then the manager right (403).
+    await authz.ensure_manager(db, user, item.engagement_id)
     engagement_id = item.engagement_id
     deleted_id = item.id
     # Delete and commit *before* announcing it, so a client's event-driven refetch
@@ -199,10 +207,11 @@ async def delete_coverage_item(
 )
 async def bootstrap_coverage(
     methodology_id: uuid.UUID = Query(...),
-    engagement: Engagement = Depends(require_engagement_access),
+    engagement: Engagement = Depends(require_engagement_manager),
     db: AsyncSession = Depends(get_db),
 ):
-    """Populate an engagement with a coverage item per methodology test case."""
+    """Populate an engagement with a coverage item per methodology test case.
+    Manager right required."""
     created = await svc.bootstrap_engagement_coverage(
         db, engagement.id, methodology_id
     )
