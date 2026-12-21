@@ -34,10 +34,10 @@ class User(UUIDMixin, TimestampMixin, Base):
     )
     # Session-revocation counter. Every minted access token carries the value
     # current at login as its ``ver`` claim; each authenticated request rejects a
-    # token whose ``ver`` no longer matches. Incrementing this (on LOGOUT) revokes
-    # all of the user's outstanding tokens server-side at once. It is NOT bumped on
-    # role change or deletion — those are already enforced by the per-request fresh
-    # DB user-load — so this closes only the logout residual, nothing more.
+    # token whose ``ver`` no longer matches. Incrementing this revokes all of the
+    # user's outstanding tokens server-side at once. Logout, password reset and
+    # password change bump it. Role change and deletion do not need to, because
+    # every request re-reads the user from the database.
     token_version: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )

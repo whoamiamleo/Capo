@@ -173,9 +173,9 @@ that preflight. Items marked **[ ]** remain your operational responsibility.
       ranges, never `*`), and the API publishes no host port in production, so only
       Caddy can reach it. The dev stack is directly exposed and runs without
       `--proxy-headers`, so there is nothing to spoof.
-- [x] **Token revocation.** Logout increments `token_version`, and every request checks
-      the token's `ver` claim against it, so logout immediately invalidates every
-      outstanding token for that user. Role changes and account deletion also take
+- [x] **Token revocation.** Logout, password reset and password change increment
+      `token_version`, and every request checks the token's `ver` claim against it, so
+      each immediately invalidates every outstanding token for that user. Role changes and account deletion also take
       effect immediately, since identity and role are re-read per request.
 - [x] **Registration policy.** Self-registration is always allowlist-restricted, with
       no open-registration mode. An email may register only if its domain is on the
