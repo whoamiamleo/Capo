@@ -331,6 +331,7 @@ fly secrets set \
   SECRET_KEY="$(openssl rand -hex 32)" \
   POSTGRES_HOST=... POSTGRES_PORT=5432 POSTGRES_USER=... POSTGRES_PASSWORD=... POSTGRES_DB=... \
   SITE_ADDRESS=<your-app>.fly.dev \
+  FRONTEND_BASE_URL=https://<your-app>.fly.dev \
   BACKEND_CORS_ORIGINS='["https://<your-app>.fly.dev"]' \
   REGISTRATION_ALLOWED_DOMAINS=example.com \
   SMTP_HOST=smtp.example.com SMTP_PORT=587 SMTP_USERNAME=... SMTP_PASSWORD=... SMTP_FROM=no-reply@example.com SMTP_TLS=starttls

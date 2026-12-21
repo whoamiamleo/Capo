@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { useMe, useRegister, useResendVerification } from '../hooks/auth'
 import { ErrorBanner } from '../components/ui'
+import { PASSWORD_RULE } from '../lib/password'
 
 export function RegisterPage() {
   const me = useMe()
@@ -88,7 +89,7 @@ export function RegisterPage() {
             onChange={(e) => setPassword(e.target.value)}
             required
           />
-          <small className="muted">At least 12 characters.</small>
+          <small className="muted">{PASSWORD_RULE}</small>
         </div>
         <ErrorBanner error={register.error} />
         <button className="primary" type="submit" disabled={register.isPending}>

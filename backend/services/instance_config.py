@@ -108,8 +108,9 @@ async def set_allowed_registration_domains(
     """Create or update the singleton config row's registration allowlist.
 
     Every element is STRICTLY normalized (IDNA/lowercase, de-duped) and a malformed
-    element or an empty result RAISES ``ValueError`` — a bad domain can never be
-    persisted (whether via the granular add/remove path or a raw list PUT)."""
+    element RAISES ``ValueError``, so a bad domain can never be persisted (whether
+    via the granular add/remove path or a raw list PUT). An empty list is allowed
+    and closes domain-based registration."""
     normalized = normalize_domains_strict(domains)
     row = await db.get(InstanceConfig, SINGLETON_ID)
     if row is None:

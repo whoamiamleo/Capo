@@ -3,20 +3,9 @@ import { Link, useNavigate } from 'react-router-dom'
 import type { EngagementType } from '../api/types'
 import { useMe } from '../hooks/auth'
 import { useCreateEngagement, useEngagements } from '../hooks/data'
-import { engagementTypeLabel } from '../lib/engagementType'
+import { ENGAGEMENT_TYPES, engagementTypeLabel } from '../lib/engagementType'
 import { EngagementStatusBadge } from '../components/EngagementStatusControl'
 import { ErrorBanner, Spinner } from '../components/ui'
-
-const ENGAGEMENT_TYPES: EngagementType[] = [
-  'web_app',
-  'api',
-  'mobile_app',
-  'external_network',
-  'internal_network',
-  'cloud',
-  'thick_client',
-  'red_team',
-]
 
 export function EngagementListPage() {
   const navigate = useNavigate()

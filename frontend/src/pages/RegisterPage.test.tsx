@@ -2,6 +2,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { RegisterPage } from './RegisterPage'
+import { PASSWORD_RULE } from '../lib/password'
 import { installFetchMock } from '../test/mockFetch'
 import { fixtures, renderWithProviders } from '../test/utils'
 
@@ -67,5 +68,11 @@ describe('RegisterPage — verification-pending flow', () => {
         email: 'bob@crew.internal',
       })
     })
+  })
+
+  it('describes the password rule the same way as every other password form', async () => {
+    installFetchMock([{ method: 'GET', url: '/api/v1/auth/me', status: 401, json: { detail: 'no' } }])
+    renderWithProviders(<RegisterPage />, { route: '/register' })
+    expect(await screen.findByText(PASSWORD_RULE)).toBeInTheDocument()
   })
 })

@@ -47,6 +47,23 @@ describe('EngagementListPage', () => {
     expect(new Set(badgeClasses).size).toBe(3) // three distinct styles
   })
 
+  it('offers every engagement type the server accepts', async () => {
+    installFetchMock([
+      { method: 'GET', url: '/api/v1/auth/me', json: lead },
+      { method: 'GET', url: '/api/v1/engagements', json: [] },
+    ])
+    renderWithProviders(<EngagementListPage />, { route: '/engagements' })
+    const select = await screen.findByLabelText('Type')
+    const offered = Array.from((select as HTMLSelectElement).options).map((o) => o.value)
+    // Mirrors backend models.enums.EngagementType.
+    expect(offered.sort()).toEqual(
+      [
+        'web_app', 'mobile_app', 'api', 'external_network', 'internal_network', 'cloud',
+        'wireless', 'thick_client', 'social_engineering', 'physical', 'red_team',
+      ].sort(),
+    )
+  })
+
   it('lets a lead create a new engagement', async () => {
     const user = userEvent.setup()
     const fetchMock = installFetchMock([

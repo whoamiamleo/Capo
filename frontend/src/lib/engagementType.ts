@@ -16,6 +16,10 @@ const LABELS: Record<EngagementType, string> = {
   red_team: 'Red Team',
 }
 
+/** Every engagement type, in picker order. Derived from the label map, so a type
+ *  added there (and to EngagementType) is offered without a second list. */
+export const ENGAGEMENT_TYPES = Object.keys(LABELS) as EngagementType[]
+
 /** Display label for an engagement type. Falls back to a title-cased form for any
  *  value not in the map (forward-compatible if the backend adds a type). */
 export function engagementTypeLabel(type: EngagementType | string): string {
