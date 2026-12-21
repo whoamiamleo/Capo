@@ -12,7 +12,7 @@ describe('Login flow', () => {
     ])
     renderWithProviders(<AppRoutes />, { route: '/login' })
     expect(await screen.findByRole('heading', { name: 'Capo' })).toBeInTheDocument()
-    expect(screen.getByText('Every crew needs a Capo 🤌')).toBeInTheDocument()
+    expect(screen.getByText('Every crew needs a Capo')).toBeInTheDocument()
   })
 
   it('shows a generic error on bad credentials', async () => {

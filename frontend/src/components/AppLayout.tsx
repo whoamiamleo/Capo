@@ -19,7 +19,7 @@ export function AppLayout({ user, children }: { user: User; children: ReactNode 
             second voice separated by a rule rather than punctuation. */}
         <div className="brand">
           <span>Capo</span>
-          <span className="tagline">Every crew needs a Capo 🤌</span>
+          <span className="tagline">Every crew needs a Capo</span>
         </div>
         <div className="user">
           {/* Whose deployment this is — distinct from the product branding. */}

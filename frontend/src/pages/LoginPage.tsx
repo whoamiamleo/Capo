@@ -20,7 +20,7 @@ export function LoginPage() {
   return (
     <div className="center-card">
       <h1 style={{ marginTop: 0, marginBottom: 4 }}>Capo</h1>
-      <p className="muted" style={{ marginTop: 0 }}>Every crew needs a Capo 🤌</p>
+      <p className="muted" style={{ marginTop: 0 }}>Every crew needs a Capo</p>
       <form className="stack" onSubmit={submit}>
         <div>
           <label htmlFor="email">Email</label>
