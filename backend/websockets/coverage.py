@@ -43,7 +43,7 @@ router = APIRouter()
 
 # WebSocket close codes used here.
 _WS_POLICY_VIOLATION = 1008  # unauthenticated / not authorized / revoked
-_WS_TRY_AGAIN_LATER = 1013  # room full
+_WS_TRY_AGAIN_LATER = 1013  # room full, or too slow to keep up
 
 
 def _origin_allowed(origin: str | None) -> bool:
@@ -139,28 +139,37 @@ class ConnectionManager:
 
         dead: list[WebSocket] = []
         revoked: list[WebSocket] = []
+        deliver: list[WebSocket] = []
         for connection, info in entries:
             live_version = current.get(info.user_id)
             if live_version is None or live_version != info.token_ver:
                 # Session revoked or account gone: do NOT deliver, and evict.
                 revoked.append(connection)
-                continue
-            if connection.application_state != WebSocketState.CONNECTED:
+            elif connection.application_state != WebSocketState.CONNECTED:
                 dead.append(connection)
-                continue
+            else:
+                deliver.append(connection)
+
+        message = {"event": event, "engagement_id": str(engagement_id), "data": payload}
+        timeout = settings.WS_SEND_TIMEOUT_SECONDS
+
+        async def _send(connection: WebSocket) -> bool:
             try:
-                await connection.send_json(
-                    {
-                        "event": event,
-                        "engagement_id": str(engagement_id),
-                        "data": payload,
-                    }
-                )
-            except Exception:
-                dead.append(connection)
+                await asyncio.wait_for(connection.send_json(message), timeout)
+                return True
+            except Exception:  # timed out, or the socket is gone
+                return False
+
+        # Concurrent, each bounded: one stalled client costs at most `timeout`
+        # and never delays delivery to the others.
+        results = await asyncio.gather(*(_send(c) for c in deliver))
+        stalled = [c for c, ok in zip(deliver, results, strict=True) if not ok]
 
         for connection in revoked:
             await _safe_close(connection, _WS_POLICY_VIOLATION)
+            self.disconnect(engagement_id, connection)
+        for connection in stalled:
+            await _safe_close(connection, _WS_TRY_AGAIN_LATER)
             self.disconnect(engagement_id, connection)
         for connection in dead:
             self.disconnect(engagement_id, connection)

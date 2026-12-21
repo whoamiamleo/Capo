@@ -136,6 +136,10 @@ class Settings(BaseSettings):
     # for closing an idle revoked socket no broadcast would otherwise reach. It is
     # the worst-case residual window for membership-based revocation.
     WS_REVALIDATE_INTERVAL_SECONDS: int = 30
+    # A client that cannot take a broadcast within this many seconds is dropped
+    # (it reconnects and refetches), so one stalled socket never delays the
+    # request that triggered the broadcast or the rest of the room.
+    WS_SEND_TIMEOUT_SECONDS: float = 5.0
 
     # --- Database ----------------------------------------------------------
     POSTGRES_HOST: str = "db"

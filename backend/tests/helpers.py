@@ -27,6 +27,20 @@ async def set_role(user_id: str, role: str) -> None:
         await session.commit()
 
 
+async def set_display_name(user_id: str, name: str) -> None:
+    """Set a user's display name directly in the DB (test setup only)."""
+    from sqlalchemy import update
+
+    from database import AsyncSessionLocal
+    from models.user import User
+
+    async with AsyncSessionLocal() as session:
+        await session.execute(
+            update(User).where(User.id == uuid.UUID(user_id)).values(name=name)
+        )
+        await session.commit()
+
+
 async def user_id_for(email: str) -> str:
     """The id of the account behind ``email``, read from the DB.
 

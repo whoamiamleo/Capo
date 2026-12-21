@@ -565,7 +565,10 @@ async def search_addable_users(
     callers (admins/managers only) surface name + email. Results are capped to
     bound enumeration.
     """
-    pattern = f"%{query}%"
+    # The query is literal text: escape LIKE's own wildcards so "%" or "_"
+    # match only themselves rather than every user.
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
     already_members = select(EngagementMember.user_id).where(
         EngagementMember.engagement_id == engagement_id
     )
@@ -578,7 +581,10 @@ async def search_addable_users(
         )
         .where(
             User.id.not_in(already_members),
-            or_(User.name.ilike(pattern), Credential.identifier.ilike(pattern)),
+            or_(
+                User.name.ilike(pattern, escape="\\"),
+                Credential.identifier.ilike(pattern, escape="\\"),
+            ),
         )
         .order_by(User.name)
         .limit(limit)

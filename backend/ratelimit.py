@@ -22,12 +22,34 @@ from security import TokenError, decode_access_token
 
 
 class SlidingWindowRateLimiter:
+    # How often idle keys are swept. Keys include attacker-chosen values (the
+    # per-email buckets), so without a sweep memory would grow without bound.
+    SWEEP_INTERVAL_SECONDS = 60.0
+
     def __init__(self) -> None:
         self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._windows: dict[str, float] = {}
+        self._last_sweep = time.monotonic()
+
+    def _sweep(self, now: float) -> None:
+        """Forget every key whose newest hit has left its own window. Such a key
+        is indistinguishable from a key never seen, so dropping it is exact."""
+        stale = [
+            key
+            for key, hits in self._hits.items()
+            if not hits or hits[-1] <= now - self._windows.get(key, 0.0)
+        ]
+        for key in stale:
+            self._hits.pop(key, None)
+            self._windows.pop(key, None)
+        self._last_sweep = now
 
     def check(self, key: str, max_hits: int, window_seconds: float) -> float | None:
         """Record a hit. Return None if allowed, else seconds until retry."""
         now = time.monotonic()
+        if now - self._last_sweep >= self.SWEEP_INTERVAL_SECONDS:
+            self._sweep(now)
+        self._windows[key] = max(self._windows.get(key, 0.0), window_seconds)
         cutoff = now - window_seconds
         hits = self._hits[key]
         while hits and hits[0] <= cutoff:

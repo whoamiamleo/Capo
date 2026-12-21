@@ -137,10 +137,17 @@ Separate in-memory sliding-window buckets:
 The read-bucket token decode is for bucket selection only and never affects
 authentication. A forged or invalid token cleanly falls back to per-IP.
 
+Limiter memory is bounded. Some keys are attacker-chosen (the per-email buckets), so
+idle keys are swept every minute once their newest hit leaves the window.
+
 ## DoS controls
 
 Request body size cap, bounded pagination, snapshot WebSocket broadcasts, integer
-bounds.
+bounds. Broadcasts go to every client concurrently, each bounded by
+`WS_SEND_TIMEOUT_SECONDS` (default 5 s). A client that cannot keep up is dropped and
+reconnects, so one stalled socket never delays the request that caused the broadcast
+or the rest of the room. Member search treats its query as literal text, so `%` and
+`_` match only themselves.
 
 ## Hardening checklist for production launch
 
