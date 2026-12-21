@@ -59,8 +59,10 @@ set_env() {
   local key="$1" val="$2" tmp
   tmp="$(mktemp)"
   if grep -qE "^${key}=" "$ENV_FILE" 2>/dev/null; then
-    awk -v k="$key" -v v="$val" '
-      BEGIN{done=0}
+    # The value goes through the environment, not `awk -v`, which would expand
+    # backslash escapes and corrupt a secret such as a password with a "\n".
+    CAPO_SET_ENV_VALUE="$val" awk -v k="$key" '
+      BEGIN{done=0; v=ENVIRON["CAPO_SET_ENV_VALUE"]}
       (!done && index($0, k"=")==1){ print k"="v; done=1; next }
       { print }
     ' "$ENV_FILE" >"$tmp"
@@ -135,12 +137,17 @@ ask_secret() {  # read without echo
   printf -v "$__var" '%s' "$ans"
 }
 
-ask_choice() {  # ask_choice "message" VARNAME opt1 opt2 ...
-  local msg="$1" __var="$2"; shift 2
+ask_choice() {  # ask_choice "message" VARNAME opt1 opt2 ...  (no default)
+  ask_choice_default "$1" "$2" "" "${@:3}"
+}
+
+ask_choice_default() {  # ask_choice_default "message" VARNAME DEFAULT opt1 opt2 ...
+  local msg="$1" __var="$2" default="$3"; shift 3
   local valid=("$@") ans ok
   while :; do
     read -r -p "$msg" ans || die "input stream closed"
     ans="$(trim "$ans")"; ok=""
+    [ -z "$ans" ] && [ -n "$default" ] && ans="$default"
     for o in "${valid[@]}"; do [ "$ans" = "$o" ] && ok=1 && break; done
     [ -n "$ok" ] && break
     say "  Please enter one of: ${valid[*]}" >&2
@@ -150,7 +157,7 @@ ask_choice() {  # ask_choice "message" VARNAME opt1 opt2 ...
 
 # --- Interactive sections ---------------------------------------------------
 # Sets SITE_ADDRESS / CADDY_TLS / BACKEND_CORS_ORIGINS. Both options are TLS.
-HOST=""; TLS_MODE=""
+TLS_MODE=""
 choose_tls() {
   head2 "TLS — how should Capo present HTTPS?"
   say "Both options encrypt all traffic. Pick the one that matches your setup:"
@@ -172,7 +179,6 @@ choose_tls() {
     set_env CADDY_TLS "internal"
     TLS_MODE="self-signed cert (internal/no-domain)"
   fi
-  HOST="$host"
   # The browser-facing HTTPS origin backs the WebSocket origin check + CORS.
   set_env BACKEND_CORS_ORIGINS "[\"https://$host\"]"
   # ...and is where emailed verification / password-reset links must point, so the
@@ -208,7 +214,7 @@ choose_smtp() {
     ask_secret   "SMTP password: " pw
     ask_required "From address (e.g. no-reply@example.com): " from
     say "  Transport: 1) starttls (587)  2) ssl (465)  3) none (trusted local relay)"
-    ask_choice "Choose 1, 2, or 3 [1]: " tlsmode 1 2 3
+    ask_choice_default "Choose 1, 2, or 3 [1]: " tlsmode 1 1 2 3
     case "$tlsmode" in 2) tlsmode=ssl;; 3) tlsmode=none;; *) tlsmode=starttls;; esac
     set_env SMTP_HOST "$host"
     set_env SMTP_PORT "$port"
@@ -224,6 +230,15 @@ choose_smtp() {
     set_env SMTP_PASSWORD ""
     set_env SMTP_FROM ""
     SMTP_CONFIGURED=0
+    # Registration needs email for verification, so an env domain allowlist
+    # without SMTP fails the preflight. Close it, and say what was closed.
+    local had_domains
+    had_domains="$(get_env REGISTRATION_ALLOWED_DOMAINS)"
+    if [ -n "$had_domains" ]; then
+      set_env REGISTRATION_ALLOWED_DOMAINS ""
+      say "Without SMTP, self-registration is closed. Removed the domain allowlist"
+      say "($had_domains). Set it again in the app (root → Settings) once SMTP is back."
+    fi
   fi
 }
 
@@ -282,7 +297,9 @@ verify_up() {
   # The serve path re-runs the preflight (+ require-root) fail-closed. Confirm the
   # api container actually came up rather than exiting on a failed check.
   sleep 2
-  if "${COMPOSE[@]}" ps --status running api 2>/dev/null | grep -q api; then
+  # Not a pipe into `grep -q`: under pipefail, grep exiting early can make the
+  # pipeline fail and misreport a running stack as down.
+  if grep -q api <<<"$("${COMPOSE[@]}" ps --status running api 2>/dev/null)"; then
     return 0
   fi
   say "The API container is not running — it may have failed the fail-closed checks." >&2
@@ -291,12 +308,14 @@ verify_up() {
 }
 
 report() {  # $1 = "installed" | "reconfigured"
-  local host tls reg
+  local host reg
   host="$(get_env SITE_ADDRESS)"
   head2 "Capo ${1}"
   say "URL:          https://${host}"
   say "TLS:          ${TLS_MODE:-unchanged}"
-  if [ "$SMTP_CONFIGURED" -eq 1 ]; then
+  # Read SMTP from what is on disk: a reconfigure that only touched TLS (or just
+  # restarted) never asked about SMTP, so the in-memory flag would be wrong.
+  if [ -n "$(get_env SMTP_HOST)" ]; then
     say "SMTP:         configured (self-registration + email verification enabled)"
     reg="$(get_env REGISTRATION_ALLOWED_DOMAINS)"
     if [ -n "$reg" ]; then

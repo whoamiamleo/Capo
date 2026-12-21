@@ -192,6 +192,54 @@ if grep -qiE 'ask[_a-z]*[^\n]*SECRET_KEY|read[^\n]*SECRET_KEY' "$DEPLOY_SCRIPT";
 else ok "SECRET_KEY is auto-generated, never prompted"; fi
 if grep -qE 'gen_secret 32' "$DEPLOY_SCRIPT"; then ok "secrets are randomly generated"; else bad "no secret generation found"; fi
 
+base_env() {  # base_env FILE — an existing install with SMTP + a domain allowlist
+  {
+    echo "SECRET_KEY=$(printf 'e%.0s' $(seq 1 64))"
+    echo "POSTGRES_PASSWORD=$(printf 'f%.0s' $(seq 1 48))"
+    echo "SITE_ADDRESS=lab.internal"
+    echo "CADDY_TLS=internal"
+    echo 'BACKEND_CORS_ORIGINS=["https://lab.internal"]'
+    echo "FRONTEND_BASE_URL=https://lab.internal"
+    echo "REGISTRATION_ALLOWED_DOMAINS=example.org"
+    echo "REGISTRATION_DISABLED=false"
+    echo "SMTP_HOST=smtp.example.org"
+    echo "SMTP_PORT=587"
+    echo "SMTP_USERNAME=u"
+    echo "SMTP_PASSWORD=p"
+    echo "SMTP_FROM=no-reply@example.org"
+    echo "SMTP_TLS=starttls"
+  } >"$1"
+  chmod 600 "$1"
+}
+
+echo "== Test 8: reconfigure — skipping SMTP also closes the env allowlist =="
+ENV8="$WORK/env8"; base_env "$ENV8"; : >"$STUB_LOG"
+run_script "$ENV8" "reconfigure" $'1\n2\n'
+[ "$RC" -eq 0 ] && ok "reconfigure exited 0" || bad "reconfigure exit ($RC)"
+assert_grep "$ENV8" '^SMTP_HOST=$'                     "SMTP cleared"
+assert_grep "$ENV8" '^REGISTRATION_ALLOWED_DOMAINS=$'  "allowlist cleared, so the preflight can pass"
+case "$OUT" in *"example.org"*) ok "tells the operator which domains were closed";; *) bad "no mention of the closed domains";; esac
+
+echo "== Test 9: reconfigure — the report reflects SMTP as it is on disk =="
+ENV9="$WORK/env9"; base_env "$ENV9"; : >"$STUB_LOG"
+run_script "$ENV9" "reconfigure" $'4\n'
+[ "$RC" -eq 0 ] && ok "reconfigure exited 0" || bad "reconfigure exit ($RC)"
+case "$OUT" in *"SMTP:         configured"*) ok "report says SMTP is configured";; *) bad "report misstates SMTP";; esac
+case "$OUT" in *"ROOT-ONLY"*) bad "report wrongly claims a root-only instance";; *) ok "no false root-only claim";; esac
+
+echo "== Test 10: values with backslashes and specials are written verbatim =="
+ENV10="$WORK/env10"; base_env "$ENV10"; : >"$STUB_LOG"
+TRICKY='a\nb\\c&d|e/f"g'"'"'h$i'
+run_script "$ENV10" "reconfigure" "1"$'\n'"1"$'\n'"smtp.example.org"$'\n\n'"user"$'\n'"$TRICKY"$'\n'"no-reply@example.org"$'\n'"1"$'\n'
+[ "$RC" -eq 0 ] && ok "reconfigure exited 0" || bad "reconfigure exit ($RC)"
+[ "$(grep '^SMTP_PASSWORD=' "$ENV10" | cut -d= -f2-)" = "$TRICKY" ] && ok "SMTP password stored exactly" || bad "SMTP password mangled: $(grep '^SMTP_PASSWORD=' "$ENV10")"
+
+echo "== Test 11: a blank answer takes the [1] default for the SMTP transport =="
+ENV11="$WORK/env11"; base_env "$ENV11"; : >"$STUB_LOG"
+run_script "$ENV11" "reconfigure" $'1\n1\nsmtp.example.org\n465\nuser\npw\nno-reply@example.org\n\n'
+[ "$RC" -eq 0 ] && ok "reconfigure exited 0" || bad "reconfigure exit ($RC)"
+assert_grep_F "$ENV11" 'SMTP_TLS=starttls' "blank answer chose starttls"
+
 echo ""
 echo "==================  $PASS passed, $FAIL failed  =================="
 [ "$FAIL" -eq 0 ] || exit 1

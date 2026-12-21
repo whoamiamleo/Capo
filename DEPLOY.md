@@ -146,7 +146,10 @@ and individual addresses. Registration is now live for those users.
 | SMTP settings | Company name |
 
 Reconfigure deliberately does not touch the in-app allowlist. That lives in the running
-app so you can adjust it without a redeploy.
+app so you can adjust it without a redeploy. One exception applies to the boot-time
+domain allowlist in `.env.prod` (`REGISTRATION_ALLOWED_DOMAINS`). If you switch SMTP
+off, the script clears that variable and tells you which domains it removed, because
+registration without email verification fails the startup check.
 
 ## After deploying
 
