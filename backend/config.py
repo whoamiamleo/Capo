@@ -90,6 +90,17 @@ class Settings(BaseSettings):
         """True when a real SMTP transport is configured (vs the dev fallback)."""
         return bool(self.SMTP_HOST)
 
+    def mail_dev_fallback(self) -> bool:
+        """True when, lacking SMTP, links may be logged and kept in process for
+        development and tests. Never in production: there a link in the logs is a
+        credential anyone who can read them could use."""
+        return not self.smtp_configured() and not self.ENFORCE_SECURE_CONFIG
+
+    def registration_mail_missing(self) -> bool:
+        """True on a production instance that cannot deliver verification mail,
+        where self-registration must stay closed whatever the allowlists say."""
+        return self.ENFORCE_SECURE_CONFIG and not self.smtp_configured()
+
     # Session cookie carrying the JWT.
     COOKIE_NAME: str = "capo_access"
     COOKIE_SECURE: bool = True  # only sent over HTTPS; disable for local http dev

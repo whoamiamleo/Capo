@@ -87,6 +87,7 @@ again.
 ### Forgot password and there is no SMTP
 
 **Symptom.** "Forgot password?" cannot email you because the instance has no mail server.
+In production the request sends nothing, and no link is written to the logs.
 
 **Fix.** Root can mint a reset link or set a password directly from the host with
 `reset-link` or `set-password`. See

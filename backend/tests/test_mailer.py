@@ -24,7 +24,7 @@ class FakeSMTP:
 
     last: "FakeSMTP | None" = None
 
-    def __init__(self, host, port, timeout=None):
+    def __init__(self, host, port, timeout=None, context=None):
         self.host, self.port = host, port
         self.calls: list = []
         self.fail_on_send = False
@@ -36,7 +36,7 @@ class FakeSMTP:
     def __exit__(self, *a):
         return False
 
-    def starttls(self):
+    def starttls(self, context=None):
         self.calls.append("starttls")
 
     def login(self, user, password):
@@ -58,7 +58,7 @@ def _configure_smtp(monkeypatch, *, tls="starttls"):
 
 
 def _install_fake(monkeypatch, *, fail=False):
-    def factory(host, port, timeout=None):
+    def factory(host, port, timeout=None, context=None):
         smtp = FakeSMTP(host, port, timeout)
         smtp.fail_on_send = fail
         return smtp
@@ -84,11 +84,11 @@ async def test_ssl_mode_uses_smtp_ssl_without_starttls(monkeypatch):
     _configure_smtp(monkeypatch, tls="ssl")
     used = {}
 
-    def ssl_factory(host, port, timeout=None):
+    def ssl_factory(host, port, timeout=None, context=None):
         used["ssl"] = True
         return FakeSMTP(host, port, timeout)
 
-    def plain_factory(host, port, timeout=None):
+    def plain_factory(host, port, timeout=None, context=None):
         used["plain"] = True
         return FakeSMTP(host, port, timeout)
 

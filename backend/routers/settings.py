@@ -16,6 +16,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from config import settings
 from database import get_db
 from dependencies import require_root
 from models.audit import AuditEventType, AuditOutcome
@@ -30,6 +31,21 @@ from schemas.settings import (
 from services import audit, instance_config
 
 router = APIRouter(prefix="/settings", tags=["settings"])
+
+_MAIL_REQUIRED = HTTPException(
+    status_code=status.HTTP_409_CONFLICT,
+    detail=(
+        "Set up SMTP before opening registration. New accounts are activated by an "
+        "emailed link, and this instance cannot send email."
+    ),
+)
+
+
+def _require_mail_to_open_registration() -> None:
+    """Opening registration on a production instance without SMTP would create
+    accounts nobody can activate. Closing it is always allowed."""
+    if settings.registration_mail_missing():
+        raise _MAIL_REQUIRED
 
 
 async def _current_settings(db: AsyncSession) -> InstanceSettingsRead:
@@ -76,6 +92,10 @@ async def update_settings(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
     after = await _current_settings(db)
+    opened = set(after.allowed_registration_domains) - set(before.allowed_registration_domains)
+    opened |= set(after.allowed_registration_emails) - set(before.allowed_registration_emails)
+    if opened:
+        _require_mail_to_open_registration()
 
     # Record only the settings that actually changed (old→new), governance audit.
     changes: dict[str, dict] = {}
@@ -148,6 +168,7 @@ async def add_registration_domain(
 ) -> InstanceSettingsRead:
     """Add ONE allowed registration domain, validated + normalized server-side
     with the same logic registration uses. Malformed → 422; duplicate → 409."""
+    _require_mail_to_open_registration()
     try:
         await instance_config.add_allowed_registration_domain(db, payload.domain)
     except ValueError as exc:
@@ -207,6 +228,7 @@ async def add_registration_email(
     """Add ONE allowed registration email, validated + normalized server-side with
     the same spoof-resistant parse registration uses. Malformed → 422; duplicate →
     409."""
+    _require_mail_to_open_registration()
     try:
         await instance_config.add_allowed_registration_email(db, payload.email)
     except ValueError as exc:

@@ -2,9 +2,11 @@
 
 Provider-agnostic: when ``SMTP_HOST`` is configured, mail is sent over standard
 SMTP (any provider — SES / Postmark / SendGrid / Gmail / self-hosted; no vendor
-SDK), honouring the configured TLS mode. Otherwise the DEV FALLBACK logs the
-verification link and records it in-process so the flow is fully exercisable
-without a mail server (dev + tests). Credentials are read from the environment,
+SDK), honouring the configured TLS mode. Otherwise, in development and tests only, the
+DEV FALLBACK logs the link and records it in-process so the flow is fully
+exercisable without a mail server. A production instance (ENFORCE_SECURE_CONFIG)
+without SMTP sends nothing and logs no link, because a link in the logs is a
+credential. Credentials are read from the environment,
 never the database, and are never logged.
 
 Send failures are NON-FATAL: a configured-but-failing send is caught, logged
@@ -18,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import smtplib
+import ssl
 from email.message import EmailMessage
 from urllib.parse import quote
 
@@ -56,16 +59,33 @@ def _smtp_send(to_email: str, subject: str, body: str) -> None:
     msg.set_content(body)
 
     tls = settings.SMTP_TLS.strip().lower()
+    # An explicit verifying context. Without one smtplib falls back to a context
+    # that checks neither the certificate nor the hostname, so anyone on the path
+    # could read the credentials and every emailed link.
+    context = ssl.create_default_context()
     if tls == "ssl":  # implicit TLS (typically port 465)
-        client = smtplib.SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15)
+        client = smtplib.SMTP_SSL(
+            settings.SMTP_HOST, settings.SMTP_PORT, timeout=15, context=context
+        )
     else:
         client = smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15)
     with client as smtp:
         if tls == "starttls":  # upgrade cleartext → TLS (typically port 587)
-            smtp.starttls()
+            smtp.starttls(context=context)
         if settings.SMTP_USERNAME:
             smtp.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
         smtp.send_message(msg)
+
+
+def _undeliverable(kind: str, to_email: str) -> bool:
+    """Production with no SMTP: nothing is sent and, above all, no link is logged.
+    The operator learns that mail is not configured, never the token."""
+    logger.warning(
+        "SMTP not configured: %s email to %s was not sent (no link is logged in production)",
+        kind,
+        to_email,
+    )
+    return False
 
 
 async def _audit_send_failure(to_email: str, exc: Exception) -> None:
@@ -97,7 +117,9 @@ async def send_verification_email(to_email: str, raw_token: str) -> bool:
         "If you did not request this, you can ignore this message."
     )
 
-    if not settings.smtp_configured():
+    if not settings.smtp_configured() and not settings.mail_dev_fallback():
+        return _undeliverable("verification", to_email)
+    if settings.mail_dev_fallback():
         # DEV FALLBACK — no mail server: record + log the link so the flow is
         # testable. WARNING level so it is visible without extra log config.
         _dev_outbox[to_email.lower()] = link
@@ -142,7 +164,9 @@ async def send_password_reset_email(to_email: str, raw_token: str) -> bool:
         "will not change until the link is used."
     )
 
-    if not settings.smtp_configured():
+    if not settings.smtp_configured() and not settings.mail_dev_fallback():
+        return _undeliverable("password-reset", to_email)
+    if settings.mail_dev_fallback():
         # DEV FALLBACK — no mail server: record + log the link so the flow is
         # testable. WARNING level so it is visible without extra log config.
         _dev_reset_outbox[to_email.lower()] = link
@@ -186,7 +210,9 @@ async def send_registration_attempt_email(to_email: str) -> bool:
         "this address is registered."
     )
 
-    if not settings.smtp_configured():
+    if not settings.smtp_configured() and not settings.mail_dev_fallback():
+        return _undeliverable("registration-attempt", to_email)
+    if settings.mail_dev_fallback():
         # DEV FALLBACK — no mail server: record + log so the flow is testable.
         _dev_notice_outbox[to_email.lower()] = subject
         logger.warning(

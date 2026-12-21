@@ -80,7 +80,9 @@ Verification email is what lets people self-register and confirm their address.
 1. **Configure SMTP now.** Enter host, port, username, password, from-address, and
    transport (starttls, ssl, or none). Credentials come from any SMTP provider, such as
    Amazon SES, Postmark, SendGrid, Mailgun, Gmail/Workspace, or a self-hosted relay. They
-   are read from the environment, never stored in the database, never logged.
+   are read from the environment, never stored in the database, never logged. With
+   starttls and ssl, Capo checks the mail server's certificate and hostname, so the
+   relay needs a certificate your system trusts.
 2. **Skip for now, root-only instance.** Only the root account exists, and no one else
    can self-register until you add SMTP later (see [Reconfigure](#reconfigure-later)).
 
@@ -160,7 +162,10 @@ registration without email verification fails the startup check.
    this is where they are set.
 3. **Onboard users.** They self-register against the allowlist and verify by email
    (requires SMTP). Root assigns admins, and admins or root assign lead and consultant.
-   With no SMTP, you can provision and recover accounts entirely from the host. See
+   Without SMTP, Settings refuses to add allowlist entries and registration stays
+   closed, because new accounts could never be activated. "Forgot password?" sends
+   nothing either, and no link is ever written to the logs. You can provision and
+   recover accounts entirely from the host instead. See
    [Account management](#account-management-no-smtp-required).
 4. **Set up backups.** See [Backups](#backups). They are your responsibility. Prioritize
    the forensic acknowledgment and audit tables.

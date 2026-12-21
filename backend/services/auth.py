@@ -57,6 +57,11 @@ async def register_local_user(db: AsyncSession, data: RegisterRequest) -> User |
     # entirely (deliberate opt-out). Takes precedence over the allowlist.
     if settings.REGISTRATION_DISABLED:
         raise _REGISTRATION_DISABLED
+    # A production instance that cannot deliver the verification link keeps
+    # registration closed, whatever the allowlists hold: the account could never
+    # be activated, and the link must not go to the logs instead.
+    if settings.registration_mail_missing():
+        raise _REGISTRATION_DISABLED
 
     # Server-authoritative allowlist gate. Registration is ALWAYS restricted to an
     # allowlist — there is no open-registration mode. It is permitted iff the

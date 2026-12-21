@@ -185,7 +185,13 @@ that preflight. Items marked **[ ]** remain your operational responsibility.
       Set `REGISTRATION_ALLOWED_DOMAINS`, manage domains and individual addresses at
       runtime in root Settings, or set `REGISTRATION_DISABLED=true` for a root-only
       instance. When registration is open to an allowlist, the preflight requires SMTP
-      so verification mail can be sent.
+      so verification mail can be sent. At runtime the same rule holds: without SMTP,
+      Settings refuses new allowlist entries and registration stays closed even if
+      entries were saved earlier.
+- [x] **Mail.** starttls and ssl verify the server certificate and hostname. In
+      production with no SMTP, verification and reset links are never logged or
+      kept in memory. The dev fallback that logs them runs only when
+      `ENFORCE_SECURE_CONFIG` is off.
 - [x] **CORS.** `BACKEND_CORS_ORIGINS` must be the real frontend origin(s). The
       preflight refuses to boot when it is unset or contains a dev, localhost, or
       plain-`http` origin, and a `*` origin with credentials is refused at startup.
