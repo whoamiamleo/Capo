@@ -118,9 +118,9 @@ every path:
 non-client-settable by default and is tested for **rejection**, not graded acceptance.
 "Authorized to elevate" means an admin path, never a self-service convenience.
 Privilege-escalation paths are exercised at the API level
-(`tests/test_role_provisioning.py`, `tests/test_roles_authz.py`). Migration `0009`
-introduces `root` and promotes the earliest-created admin to the single root
-(reversible).
+(`tests/test_role_provisioning.py`, `tests/test_roles_authz.py`). The single root is
+created only on the host with `manage.py create-root`, which refuses to make a second
+one. The API refuses to grant the `root` role at all.
 
 ## Rate limiting
 
@@ -296,8 +296,12 @@ rolled back or blocked by an audit-write failure.
 **Accepted residual risk.** The primary action (login, role change, registration block,
 password reset) proceeds even if its audit record fails to persist, so under an
 audit-write failure a security event can occur without a corresponding log line. Because
-the audit commit is decoupled from the primary transaction, the record is written at the
-point of action rather than atomically with the primary commit.
+the audit commit is decoupled from the primary transaction, the two are not atomic. The
+ordering is fixed so the gap only ever runs one way. A success record is written after
+the change it describes has committed, so a failed or rolled-back change never leaves a
+success line behind. The worst case is a durable change with no record, never a record
+of a change that did not happen. `test_audit_durability.py` holds this for every
+governed mutation by making the request transaction fail to commit.
 
 **Why accepted.** The alternative, fail-closed, would block the primary action when the
 audit write fails and turn the forensic log into an availability dependency. An audit or

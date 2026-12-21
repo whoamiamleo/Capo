@@ -10,15 +10,29 @@ from __future__ import annotations
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, insert, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from models.coverage_item import CoverageItem
 from models.methodology import Methodology
-from models.test_case import TestCase
+from models.test_case import TestCase, test_case_chains
 from schemas.methodology import MethodologyCreate, MethodologyUpdate
 from schemas.test_case import TestCaseCreate, TestCaseUpdate
+
+
+async def _flush_or_conflict(db: AsyncSession, detail: str) -> None:
+    """Flush, turning a unique-constraint violation into a clean 409. The
+    request transaction is then rolled back by the session dependency."""
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from exc
+
+
+_DUPLICATE_METHODOLOGY = "A methodology with this name and version already exists"
+_DUPLICATE_EXTERNAL_ID = "This methodology already has a test case with that id"
 
 
 # --- Methodologies ---------------------------------------------------------
@@ -98,7 +112,7 @@ async def list_methodologies_with_usage(db: AsyncSession) -> list[dict]:
 async def create_methodology(db: AsyncSession, data: MethodologyCreate) -> Methodology:
     methodology = Methodology(**data.model_dump())
     db.add(methodology)
-    await db.flush()
+    await _flush_or_conflict(db, _DUPLICATE_METHODOLOGY)
     await db.refresh(methodology)
     return methodology
 
@@ -151,7 +165,7 @@ async def update_methodology(
     methodology = await get_methodology(db, methodology_id)
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(methodology, field, value)
-    await db.flush()
+    await _flush_or_conflict(db, _DUPLICATE_METHODOLOGY)
     await db.refresh(methodology)
     return methodology
 
@@ -175,19 +189,73 @@ async def delete_methodology(db: AsyncSession, methodology_id: uuid.UUID) -> Non
 
 
 # --- Test cases ------------------------------------------------------------
-async def _resolve_chained(
-    db: AsyncSession, ids: list[uuid.UUID]
-) -> list[TestCase]:
-    if not ids:
+async def _validate_chain_targets(
+    db: AsyncSession,
+    ids: list[uuid.UUID],
+    *,
+    methodology_id: uuid.UUID,
+    source_id: uuid.UUID | None,
+) -> list[uuid.UUID]:
+    """The same integrity the seeder enforces: every target exists, belongs to
+    the source's own methodology, and is not the source itself. Returns the
+    de-duplicated target ids in request order."""
+    unique = list(dict.fromkeys(ids))
+    if not unique:
         return []
-    result = await db.execute(select(TestCase).where(TestCase.id.in_(ids)))
-    found = list(result.scalars().all())
-    if len(found) != len(set(ids)):
+    if source_id is not None and source_id in unique:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="A test case cannot chain to itself",
+        )
+    found = dict(
+        (
+            await db.execute(
+                select(TestCase.id, TestCase.methodology_id).where(TestCase.id.in_(unique))
+            )
+        ).all()
+    )
+    if len(found) != len(unique):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="One or more chained_test_case_ids do not exist",
         )
-    return found
+    if any(mid != methodology_id for mid in found.values()):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Chained test cases must belong to the same methodology",
+        )
+    return unique
+
+
+async def _set_chain_targets(
+    db: AsyncSession, source_id: uuid.UUID, targets: list[uuid.UUID]
+) -> None:
+    """Make the source's outgoing edges exactly ``targets``. Edges that survive
+    are left untouched, so their authored rationale is kept. New edges carry no
+    rationale, since none was authored for them."""
+    current = set(
+        (
+            await db.scalars(
+                select(test_case_chains.c.chained_test_case_id).where(
+                    test_case_chains.c.source_test_case_id == source_id
+                )
+            )
+        ).all()
+    )
+    wanted = set(targets)
+    if current - wanted:
+        await db.execute(
+            delete(test_case_chains).where(
+                test_case_chains.c.source_test_case_id == source_id,
+                test_case_chains.c.chained_test_case_id.in_(current - wanted),
+            )
+        )
+    new = [t for t in targets if t not in current]
+    if new:
+        await db.execute(
+            insert(test_case_chains),
+            [{"source_test_case_id": source_id, "chained_test_case_id": t} for t in new],
+        )
 
 
 async def _load_test_case(db: AsyncSession, test_case_id: uuid.UUID) -> TestCase:
@@ -211,14 +279,17 @@ async def _load_test_case(db: AsyncSession, test_case_id: uuid.UUID) -> TestCase
 async def create_test_case(db: AsyncSession, data: TestCaseCreate) -> TestCase:
     # Ensure the parent methodology exists before inserting.
     await get_methodology(db, data.methodology_id)
+    targets = await _validate_chain_targets(
+        db, data.chained_test_case_ids, methodology_id=data.methodology_id, source_id=None
+    )
     payload = data.model_dump(exclude={"chained_test_case_ids"})
     test_case = TestCase(**payload)
-    test_case.chained_test_cases = await _resolve_chained(
-        db, data.chained_test_case_ids
-    )
     db.add(test_case)
-    await db.flush()
-    return await _load_test_case(db, test_case.id)
+    await _flush_or_conflict(db, _DUPLICATE_EXTERNAL_ID)
+    new_id = test_case.id
+    await _set_chain_targets(db, new_id, targets)
+    db.expire(test_case)
+    return await _load_test_case(db, new_id)
 
 
 async def get_test_case(db: AsyncSession, test_case_id: uuid.UUID) -> TestCase:
@@ -259,15 +330,35 @@ async def update_test_case(
     test_case = await _load_test_case(db, test_case_id)
     changes = data.model_dump(exclude_unset=True)
     chained_ids = changes.pop("chained_test_case_ids", None)
+    targets = None
+    if chained_ids is not None:
+        targets = await _validate_chain_targets(
+            db, chained_ids, methodology_id=test_case.methodology_id, source_id=test_case.id
+        )
     for field, value in changes.items():
         setattr(test_case, field, value)
-    if chained_ids is not None:
-        test_case.chained_test_cases = await _resolve_chained(db, chained_ids)
-    await db.flush()
-    return await _load_test_case(db, test_case.id)
+    await _flush_or_conflict(db, _DUPLICATE_EXTERNAL_ID)
+    if targets is not None:
+        await _set_chain_targets(db, test_case_id, targets)
+    # Reload so the response reflects the edges as written.
+    db.expire(test_case)
+    return await _load_test_case(db, test_case_id)
 
 
 async def delete_test_case(db: AsyncSession, test_case_id: uuid.UUID) -> None:
+    """Delete a test case. BLOCKED if any engagement holds coverage for it, since
+    ``coverage_items.test_case_id`` is ``ON DELETE CASCADE`` and the delete would
+    silently destroy live work. Mirrors the methodology delete guard."""
     test_case = await _load_test_case(db, test_case_id)
+    in_use = await db.scalar(
+        select(func.count(func.distinct(CoverageItem.engagement_id))).where(
+            CoverageItem.test_case_id == test_case_id
+        )
+    )
+    if in_use:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{in_use} engagement(s) have coverage for this test case; it cannot be deleted.",
+        )
     await db.delete(test_case)
     await db.flush()

@@ -249,8 +249,8 @@ async def logout(
     _clear_session_cookie(response)
     # Bump the revocation counter so EVERY outstanding token for this user (this
     # device and any other) is rejected on its next request — logout = logged out
-    # everywhere. The mutation commits with the request (get_db). This is the ONLY
-    # place token_version is incremented; role/deletion changes need no bump.
+    # everywhere. Password reset and password change bump it too. Role changes
+    # and deletion need no bump, because every request re-reads the user.
     user.token_version += 1
     await db.flush()
     await audit.record_for_user(

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -135,7 +135,17 @@ async def update_engagement(
     admin/root), not something any working member may do. Non-members still 404
     (no existence leak); a member without the manager right gets 403.
     """
-    for field, value in data.model_dump(exclude_unset=True).items():
+    changes = data.model_dump(exclude_unset=True)
+    # Validate the range the engagement will actually have: a new date checked
+    # against the stored other end, not only against the request.
+    start = changes.get("start_date", engagement.start_date)
+    end = changes.get("end_date", engagement.end_date)
+    if start and end and end < start:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="end_date must not be before start_date",
+        )
+    for field, value in changes.items():
         setattr(engagement, field, value)
     await db.flush()
     await db.refresh(engagement)

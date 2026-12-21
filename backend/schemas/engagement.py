@@ -8,6 +8,7 @@ from datetime import date, datetime
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from models.enums import AppComplexity, EngagementStatus, EngagementType
+from schemas.partial import reject_explicit_nulls
 
 
 class EngagementBase(BaseModel):
@@ -48,6 +49,13 @@ class EngagementUpdate(BaseModel):
     time_budget: int | None = Field(default=None, ge=0, le=1_000_000)
     coverage_goal: int | None = Field(default=None, ge=0, le=100)
     app_complexity: AppComplexity | None = None
+
+    @model_validator(mode="after")
+    def _validate(self) -> "EngagementUpdate":
+        reject_explicit_nulls(self, ("client_name", "engagement_type", "scope", "status"))
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValueError("end_date must not be before start_date")
+        return self
 
 
 class EngagementRead(EngagementBase):

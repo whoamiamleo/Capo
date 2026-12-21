@@ -7,6 +7,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from schemas.partial import reject_explicit_nulls
+
 from models.enums import Priority
 
 
@@ -65,6 +67,15 @@ class TestCaseUpdate(BaseModel):
     # Same scheme guard as create/import — this schema does NOT inherit TestCaseBase,
     # so the validator is applied explicitly rather than picked up by inheritance.
     _check_reference_url = field_validator("reference_url")(validate_optional_http_url)
+
+    @model_validator(mode="after")
+    def _no_null_required(self) -> "TestCaseUpdate":
+        # An empty list clears the chains. null is not a way to say that.
+        reject_explicit_nulls(
+            self,
+            ("category", "name", "base_priority", "compliance_mappings", "chained_test_case_ids"),
+        )
+        return self
 
 
 class TestCaseRef(BaseModel):

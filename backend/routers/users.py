@@ -57,13 +57,17 @@ async def set_user_role(
     before = await db.get(User, user_id)
     old_role = before.role.value if before else None
     updated = await authz.assign_user_role(db, actor, user_id, data.role)
+    actor_email = await audit.email_for(db, actor.id)
+    target_email = await audit.email_for(db, updated.id)
+    # Commit before recording, so the record only ever describes a durable change.
+    await db.commit()
     await audit.record(
         event_type=AuditEventType.ROLE_CHANGE,
         actor_id=actor.id,
-        actor_email=await audit.email_for(db, actor.id),
+        actor_email=actor_email,
         actor_name=actor.name,
         target_id=updated.id,
-        target_email=await audit.email_for(db, updated.id),
+        target_email=target_email,
         target_name=updated.name,
         outcome=AuditOutcome.SUCCESS,
         source_ip=audit.client_ip(request),
@@ -90,10 +94,12 @@ async def delete_user(
     target_email = await audit.email_for(db, user_id)
     target_name = target.name if target else None
     await authz.delete_user(db, actor, user_id)
+    actor_email = await audit.email_for(db, actor.id)
+    await db.commit()
     await audit.record(
         event_type=AuditEventType.USER_DELETED,
         actor_id=actor.id,
-        actor_email=await audit.email_for(db, actor.id),
+        actor_email=actor_email,
         actor_name=actor.name,
         target_id=user_id,
         target_email=target_email,

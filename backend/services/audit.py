@@ -102,11 +102,17 @@ async def record_for_user(
     detail: dict | None = None,
 ) -> None:
     """Convenience for the common 'authenticated actor did X' case: snapshots the
-    actor's id/name and resolves their email via ``db`` before the independent write."""
+    actor's id/name and resolves their email via ``db`` before the independent write.
+
+    The caller's transaction is committed first, so a success record only ever
+    describes a change that is durable. A failure at commit raises here, before
+    anything is recorded."""
+    actor_email = await email_for(db, actor.id)
+    await db.commit()
     await record(
         event_type=event_type,
         actor_id=actor.id,
-        actor_email=await email_for(db, actor.id),
+        actor_email=actor_email,
         actor_name=actor.name,
         outcome=outcome,
         source_ip=client_ip(request),

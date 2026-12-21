@@ -5,7 +5,9 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from schemas.partial import reject_explicit_nulls
 
 from schemas.test_case import TestCaseRead
 
@@ -24,6 +26,11 @@ class MethodologyUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     version: str | None = Field(default=None, min_length=1, max_length=50)
     description: str | None = None
+
+    @model_validator(mode="after")
+    def _no_null_required(self) -> "MethodologyUpdate":
+        reject_explicit_nulls(self, ("name", "version"))
+        return self
 
 
 class MethodologyRead(MethodologyBase):
