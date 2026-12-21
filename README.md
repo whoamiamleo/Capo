@@ -8,6 +8,8 @@ Capo is an open-source, self-hosted **pentesting methodology coverage tool** by 
 A crew bootstraps an engagement against a methodology, divides the work on a shared
 board, and watches coverage update in real time as findings open up new tests.
 
+![Capo demo showing engagements, the coverage board, chain suggestions, live updates and admin screens](docs/demo.gif)
+
 ## Why
 
 On a multi-tester engagement the methodology usually lives in a spreadsheet that nobody
