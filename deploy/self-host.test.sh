@@ -28,7 +28,9 @@ assert_grep()    { if grep -qE "$2" "$1"; then ok "$3"; else bad "$3 (missing /$
 assert_grep_F()  { if grep -qF -- "$2" "$1"; then ok "$3"; else bad "$3"; fi; }
 assert_absent_F(){ if grep -qF -- "$2" "$1"; then bad "$3 (unexpected '$2')"; else ok "$3"; fi; }
 
-file_perms() { stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1" 2>/dev/null; }
+# GNU stat first. GNU "stat -f" means filesystem status and succeeds with the
+# wrong output, while BSD stat rejects "-c", so this order works on both.
+file_perms() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null; }
 
 # --- The docker stub --------------------------------------------------------
 cat >"$STUB_DIR/docker" <<'STUB'
