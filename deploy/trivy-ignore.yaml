@@ -1,0 +1,69 @@
+# Known findings that `make image-scan` accepts, each with the reason it cannot
+# be reached in Capo's production images. Anything not listed here fails the
+# scan. Every entry expires, so the reasoning is checked again rather than
+# trusted forever. On expiry, rescan. Drop entries that no longer appear, and
+# re-justify or fix the rest.
+#
+# How "cannot be reached" was established (2026-12-21):
+#   * The running API loads only libc, libssl, zlib, libzstd, liblzma, libbz2,
+#     libstdc++, libgcc and libuuid from Debian, plus the Python runtime and
+#     wheels. Checked from /proc/<pid>/maps of the live process.
+#   * The entrypoint runs under bash, which also loads libtinfo before it
+#     execs uvicorn.
+#   * No entry point (the app, Alembic, the seeder, the preflight, manage)
+#     imports sqlite3.
+#   * The container runs as an unprivileged user with no capabilities and
+#     no-new-privileges, and never runs mount, nsenter, login, dpkg, apt, perl
+#     or infocmp.
+vulnerabilities:
+  # --- API image (python:3.12-slim, Debian 13). No Debian fix exists yet. ---
+  - id: CVE-2026-76642
+    statement: util-linux mount post-hooks. Capo never runs mount. libuuid1 is flagged because it is built from util-linux, but the bug is not in libuuid.
+    expired_at: 2027-03-31
+  - id: CVE-2026-78408
+    statement: util-linux nsenter. Capo never runs nsenter.
+    expired_at: 2027-03-31
+  - id: CVE-2026-78409
+    statement: util-linux mount X-mount.subdir. Capo never runs mount.
+    expired_at: 2027-03-31
+  - id: CVE-2026-78410
+    statement: util-linux restricted bind mounts. Capo never runs mount.
+    expired_at: 2027-03-31
+  - id: CVE-2025-69720
+    statement: ncurses infocmp program. Capo never runs infocmp. bash loads libtinfo, which does not contain the bug.
+    expired_at: 2027-03-31
+  - id: CVE-2026-119373
+    statement: SQLite FTS5. Capo never loads SQLite (Postgres only, sqlite3 is never imported).
+    expired_at: 2027-03-31
+  - id: CVE-2026-119374
+    statement: SQLite FTS5. Capo never loads SQLite.
+    expired_at: 2027-03-31
+  - id: CVE-2026-119379
+    statement: SQLite session changesets. Capo never loads SQLite.
+    expired_at: 2027-03-31
+  - id: CVE-2026-119586
+    statement: SQLite shell .recover command. Capo never runs the sqlite3 shell.
+    expired_at: 2027-03-31
+  - id: CVE-2026-154739
+    statement: SQLite FTS5 NEAR queries. Capo never loads SQLite.
+    expired_at: 2027-03-31
+  - id: CVE-2026-154740
+    statement: SQLite FTS5. Capo never loads SQLite.
+    expired_at: 2027-03-31
+  - id: CVE-2026-16742
+    statement: systemd-homed. Not present in the container. libsystemd0 and libudev1 are not loaded.
+    expired_at: 2027-03-31
+  - id: CVE-2026-54369
+    statement: libacl pathname functions. Not loaded by Capo, and the API user owns no path an attacker could swap.
+    expired_at: 2027-03-31
+  - id: CVE-2026-91094
+    statement: dpkg unpacking quilt source packages. Capo never runs dpkg at runtime.
+    expired_at: 2027-03-31
+  - id: CVE-2026-9538
+    statement: Perl Archive::Tar. Capo never runs Perl.
+    expired_at: 2027-03-31
+
+  # --- Caddy image. No fixed go-jose v3 release exists. ---
+  - id: CVE-2026-116587
+    statement: go-jose v3 JWK parsing, used only by Caddy's internal CA (smallstep provisioner tokens and ACME server). Capo's Caddyfile enables neither, and Caddy's ACME client does not use go-jose. See deploy/caddy/README.md.
+    expired_at: 2027-03-31

@@ -3,10 +3,10 @@
 
 COMPOSE := docker compose --profile test run --rm test
 
-.PHONY: check backend-check test lint security-static frontend-check up down build-test seed create-root set-company generate-secrets prod-build prod-up prod-down prod-create-root prod-seed deploy reconfigure deploy-test
+.PHONY: check backend-check test lint security-static frontend-check up down build-test seed create-root set-company generate-secrets prod-build prod-up prod-down prod-create-root prod-seed deploy reconfigure deploy-test image-scan
 
 ## Run the full battery: backend (static + tests) and frontend (typecheck + lint + tests + audit).
-check: backend-check frontend-check deploy-test
+check: backend-check frontend-check deploy-test image-scan
 
 # build-test first so the suite always reflects current source (no stale image).
 backend-check: build-test lint security-static test
@@ -155,3 +155,9 @@ reconfigure:
 ## Verify the deploy script: first-run env output, reconfigure preserves secrets, no insecure mode.
 deploy-test:
 	bash deploy/self-host.test.sh
+
+## Scan the production images: trivy on both, govulncheck on the Caddy binary.
+## Fails on any HIGH or CRITICAL finding not accepted, with a reason, in
+## deploy/trivy-ignore.yaml or deploy/caddy/govulncheck-allow.txt.
+image-scan:
+	bash deploy/image-scan.sh

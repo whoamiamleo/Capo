@@ -15,8 +15,10 @@
 #   frontend-check -> build the frontend image, then tsc typecheck, eslint,
 #                     vitest, and npm audit at the high level
 #   deploy-test    -> deploy/self-host.test.sh against a stubbed docker
+#   image-scan     -> build the production images, then trivy on both and
+#                     govulncheck on the Caddy binary (deploy/image-scan.sh)
 #
-# Every one of those runs inside Docker Compose, which the GitHub runner already
+# Every one of those runs inside Docker, which the GitHub runner already
 # provides, so there is no language toolchain to install here.
 name: CI
 

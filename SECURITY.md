@@ -259,8 +259,9 @@ that preflight. Items marked **[ ]** remain your operational responsibility.
       kept in memory. The dev fallback that logs them runs only when
       `ENFORCE_SECURE_CONFIG` is off.
 - [x] **CORS.** `BACKEND_CORS_ORIGINS` must be the real frontend origin(s). The
-      preflight refuses to boot when it is unset or contains a dev, localhost, or
-      plain-`http` origin, and a `*` origin with credentials is refused at startup.
+      preflight refuses to boot when it is unset or contains a dev, localhost,
+      plain-`http`, `null` or path-carrying origin, and a `*` origin with credentials is
+      refused at startup.
 - [x] **Methodology files** (`methodologies/*.json`) are trusted operator input, loaded
       via `make seed` or `make prod-seed`, or on a fresh install's first boot, or
       uploaded through the **root-only** in-app import (`POST /methodologies/import`).
@@ -274,9 +275,18 @@ that preflight. Items marked **[ ]** remain your operational responsibility.
       limits are per-replica and the effective limit scales with replica count. Distinct
       source IPs also grow limiter memory under attack, so front with proxy or WAF
       controls.
-- [ ] **CSRF posture.** Cookie auth relies on `SameSite` (default `lax`) plus a strict
-      CORS allow-list. For higher assurance, add a double-submit CSRF token or set
-      `SameSite=strict`.
+- [x] **CSRF posture.** Cookie auth relies on `SameSite` (default `lax`), a strict CORS
+      allow-list, and the server-side origin check on every state-changing request
+      (see Authorization). A double-submit CSRF token or `SameSite=strict` would add
+      depth, and neither is needed for the current threat model.
+- [x] **Image vulnerabilities.** `make image-scan` (part of `make check`, so CI runs it)
+      builds both production images and fails on any HIGH or CRITICAL finding from trivy
+      or from `govulncheck` on the Caddy binary, unless it is accepted with a reason and
+      an expiry date in `deploy/trivy-ignore.yaml` or `deploy/caddy/govulncheck-allow.txt`.
+      Each accepted finding was checked against what the running containers load and
+      execute. Both images also apply their distribution's security updates at build
+      time, and Caddy is built from its official release with a patched Go toolchain
+      (`deploy/caddy/README.md`).
 
 ## Accepted risks
 

@@ -1,0 +1,12 @@
+# govulncheck findings in the Caddy binary that `make image-scan` accepts.
+# One Go vulnerability id per line, then the reason. Anything else fails.
+#
+# All four are in go-jose v3, which has no fixed release. In this build it is
+# imported only through caddypki -> smallstep/certificates (provisioner tokens
+# and the ACME server). Capo's Caddyfile enables neither, and Caddy's ACME
+# client (mholt/acmez) does not use go-jose, so no untrusted JOSE input reaches
+# it. Checked 2026-12-21 with `go list -deps`. Recheck when Caddy moves off v3.
+GO-2026-6810 go-jose v3 RSA JWK parsing, unreachable (see above)
+GO-2026-6811 go-jose v3 CBC-HMAC decryption, unreachable (see above)
+GO-2026-6812 go-jose v3 nested JSON parsing, unreachable (see above)
+GO-2026-6813 go-jose v3 JSON and CBC-HMAC panics, unreachable (see above)

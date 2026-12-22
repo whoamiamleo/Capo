@@ -50,6 +50,17 @@ updates:
       - "dependencies"
       - "security"
 
+  # Capo's Caddy build (deploy/caddy): new Caddy releases and patched
+  # dependencies. See deploy/caddy/README.md.
+  - package-ecosystem: "gomod"
+    directory: "/deploy/caddy"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    labels:
+      - "dependencies"
+      - "security"
+
   # Actions used by the CI workflow (pinned to commits).
   - package-ecosystem: "github-actions"
     directory: "/"
