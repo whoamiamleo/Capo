@@ -105,6 +105,27 @@ describe('MembersPanel', () => {
     })
   })
 
+  it('does not search until three characters are typed, and says so', async () => {
+    const fetchMock = installFetchMock([
+      { method: 'GET', url: `/api/v1/engagements/${EID}/members`, json: [owner] },
+      { method: 'GET', url: `/api/v1/engagements/${EID}/member-search`, json: [] },
+    ])
+    const user = userEvent.setup()
+    renderWithProviders(
+      <MembersPanel engagementId={EID} ownerId={OWNER} currentUserId="admin-id" currentUserRole="admin" />,
+    )
+    await user.type(await screen.findByLabelText('Add a member'), 'bo')
+    expect(screen.getByText('Type at least 3 characters to search.')).toBeInTheDocument()
+    await new Promise((r) => setTimeout(r, 400))
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('member-search'))).toBe(false)
+
+    await user.type(screen.getByLabelText('Add a member'), 'b')
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('member-search?q=bob'))).toBe(true),
+    )
+    expect(screen.queryByText('Type at least 3 characters to search.')).toBeNull()
+  })
+
   it('shows "owner" (not the redundant "manager") on the owner; "manager" only on a non-owner manager', async () => {
     installFetchMock([
       {

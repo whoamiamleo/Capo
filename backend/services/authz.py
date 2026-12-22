@@ -29,10 +29,12 @@ import uuid
 
 from fastapi import HTTPException, status
 from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sqlalchemy import func, update
 
+from models.coverage_item import CoverageItem
 from models.credential import Credential
 from models.engagement import Engagement
 from models.engagement_member import EngagementMember
@@ -54,6 +56,36 @@ _NOT_MANAGER = HTTPException(
 # old code asked "is this the admin?" now asks "does this user hold instance-wide
 # authority?" — true for both root and admin.
 _INSTANCE_AUTHORITY = (UserRole.ROOT, UserRole.ADMIN)
+# The global roles that may hold an engagement's manager right or own one.
+# Checked when a right is USED as well as when it is granted, so a demotion
+# takes effect immediately whatever a stored row still says.
+CAN_MANAGE = (UserRole.LEAD, UserRole.ADMIN, UserRole.ROOT)
+
+
+def can_own(user: User) -> bool:
+    return user.role in CAN_MANAGE
+
+
+async def _lock_engagement(db: AsyncSession, engagement_id: uuid.UUID) -> None:
+    """Serialize every membership, manager and ownership change on one
+    engagement, so check-then-act decisions (who owns it, who manages it) cannot
+    interleave and leave an owner who is not a member, or no owner at all."""
+    await db.execute(
+        select(Engagement.id).where(Engagement.id == engagement_id).with_for_update()
+    )
+
+
+async def _lock_user(db: AsyncSession, user_id: uuid.UUID, *, share: bool = False) -> User | None:
+    """Load a user under a row lock. Role changes and deletion take it FOR UPDATE;
+    grants and transfers that depend on the role take it FOR SHARE."""
+    return (
+        await db.execute(
+            select(User)
+            .where(User.id == user_id)
+            .with_for_update(read=share)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
 
 
 def is_instance_admin(user: User) -> bool:
@@ -109,6 +141,8 @@ async def is_manager(
     engagement; otherwise the user must hold the manager right on it."""
     if is_instance_admin(user):
         return True
+    if user.role not in CAN_MANAGE:
+        return False
     membership = await db.get(
         EngagementMember, {"engagement_id": engagement_id, "user_id": user.id}
     )
@@ -156,19 +190,35 @@ async def add_member(
     existing = await db.get(EngagementMember, {"engagement_id": engagement_id, "user_id": user_id})
     if existing is not None:
         return existing
-    if await db.get(User, user_id) is None:
+    target = await db.get(User, user_id)
+    if target is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
-    membership = EngagementMember(
-        engagement_id=engagement_id,
-        user_id=user_id,
-        role=role,
-        is_manager=is_manager,
+    if not target.is_verified:
+        # An unverified account belongs to nobody yet: whoever registered it has
+        # not proved they hold the address, so it must not join a crew.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="That account has not verified its email yet",
+        )
+    # ON CONFLICT DO NOTHING: two managers adding the same person at once both
+    # succeed, and the membership exists once.
+    await db.execute(
+        pg_insert(EngagementMember)
+        .values(
+            engagement_id=engagement_id,
+            user_id=user_id,
+            role=role,
+            is_manager=is_manager,
+        )
+        .on_conflict_do_nothing(index_elements=["engagement_id", "user_id"])
     )
-    db.add(membership)
-    await db.flush()
-    return membership
+    return await db.get(
+        EngagementMember,
+        {"engagement_id": engagement_id, "user_id": user_id},
+        populate_existing=True,
+    )
 
 
 async def _engagement_owner(
@@ -205,10 +255,13 @@ async def remove_member(
     while they own the engagement. Because the owner is always a member-manager,
     this also guarantees the engagement never loses its last member or manager.
     Removing a member who holds the manager right is reserved to the owner and
-    instance admins/root.
+    instance admins/root. Cards assigned to the removed member are unassigned.
     """
+    await _lock_engagement(db, engagement_id)
     membership = await db.get(
-        EngagementMember, {"engagement_id": engagement_id, "user_id": user_id}
+        EngagementMember,
+        {"engagement_id": engagement_id, "user_id": user_id},
+        populate_existing=True,
     )
     if membership is None:
         raise HTTPException(
@@ -221,6 +274,12 @@ async def remove_member(
         )
     if membership.is_manager:
         await _ensure_may_unseat_manager(db, actor, engagement_id)
+    await db.execute(
+        update(CoverageItem)
+        .where(CoverageItem.engagement_id == engagement_id, CoverageItem.assigned_to == user_id)
+        .values(assigned_to=None)
+        .execution_options(synchronize_session=False)
+    )
     await db.delete(membership)
     await db.flush()
 
@@ -232,7 +291,7 @@ async def set_manager(
     *,
     grant: bool,
     actor: User,
-) -> EngagementMember:
+) -> tuple[EngagementMember, bool]:
     """Grant or revoke the manager right on an existing membership.
 
     * The target must already be a member (add them first) — 404 otherwise.
@@ -241,9 +300,15 @@ async def set_manager(
     * The engagement **owner**'s manager right is protected and cannot be
       revoked while they own the engagement — 409 otherwise.
     * Revoking is reserved to the owner and instance admins/root, 403 otherwise.
+
+    Returns ``(membership, changed)``. Granting to a manager or revoking from a
+    plain member changes nothing, needs no authority, and is not audited.
     """
+    await _lock_engagement(db, engagement_id)
     membership = await db.get(
-        EngagementMember, {"engagement_id": engagement_id, "user_id": user_id}
+        EngagementMember,
+        {"engagement_id": engagement_id, "user_id": user_id},
+        populate_existing=True,
     )
     if membership is None:
         raise HTTPException(
@@ -251,18 +316,18 @@ async def set_manager(
         )
 
     if grant:
-        target = await db.get(User, user_id)
-        if target is None or target.role not in (
-            UserRole.LEAD,
-            UserRole.ADMIN,
-            UserRole.ROOT,
-        ):
+        target = await _lock_user(db, user_id, share=True)
+        if target is None or target.role not in CAN_MANAGE:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Only a lead may be granted the manager right",
             )
+        if membership.is_manager:
+            return membership, False
         membership.is_manager = True
     else:
+        if not membership.is_manager:
+            return membership, False
         if user_id == await _engagement_owner(db, engagement_id):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -272,7 +337,7 @@ async def set_manager(
         membership.is_manager = False
 
     await db.flush()
-    return membership
+    return membership, True
 
 
 async def transfer_ownership(
@@ -307,6 +372,8 @@ async def transfer_ownership(
 
     No global roles change — the new owner is already lead/admin/root.
     """
+    await _lock_engagement(db, engagement.id)
+    await db.refresh(engagement)
     old_owner_id = engagement.created_by
 
     if new_owner_id == old_owner_id:
@@ -315,12 +382,12 @@ async def transfer_ownership(
             detail="That user already owns this engagement",
         )
 
-    target = await db.get(User, new_owner_id)
+    target = await _lock_user(db, new_owner_id, share=True)
     if target is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
-    if target.role not in (UserRole.LEAD, UserRole.ADMIN, UserRole.ROOT):
+    if target.role not in CAN_MANAGE:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="A consultant cannot own an engagement; the new owner must be a lead or admin",
@@ -329,6 +396,7 @@ async def transfer_ownership(
     new_membership = await db.get(
         EngagementMember,
         {"engagement_id": engagement.id, "user_id": new_owner_id},
+        populate_existing=True,
     )
     if new_membership is None:
         raise HTTPException(
@@ -371,8 +439,20 @@ async def assign_user_role(
 
     There is deliberately no "last admin" guard: root is the permanent authority
     floor, so zero admins is a recoverable state, not a lockout.
+
+    A caller without instance authority is refused before the target is looked
+    up, so the answer is the same whether or not the id exists.
+
+    Demoting to consultant takes away every engagement manager right in the same
+    change, and is refused while the user still owns engagements (transfer them
+    first), because a consultant can neither manage nor own.
     """
-    target = await db.get(User, target_id)
+    if actor.role not in _INSTANCE_AUTHORITY:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Assigning roles requires the admin or root role",
+        )
+    target = await _lock_user(db, target_id)
     if target is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
@@ -411,6 +491,25 @@ async def assign_user_role(
             detail="Assigning roles requires the admin or root role",
         )
 
+    if new_role == UserRole.CONSULTANT and target.role in CAN_MANAGE:
+        owned = await db.scalar(
+            select(func.count()).select_from(Engagement).where(Engagement.created_by == target.id)
+        )
+        if owned:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"This user owns {owned} engagement(s). Transfer ownership before "
+                    "making them a consultant, since a consultant cannot own one."
+                ),
+            )
+        await db.execute(
+            update(EngagementMember)
+            .where(EngagementMember.user_id == target.id)
+            .values(is_manager=False)
+            .execution_options(synchronize_session=False)
+        )
+
     target.role = new_role
     await db.flush()
     await db.refresh(target)
@@ -444,6 +543,7 @@ async def delete_user(db: AsyncSession, actor: User, target_id: uuid.UUID) -> No
     Enforcement order (fail closed):
       * unknown target → 404;
       * matrix violation (incl. self-delete and root) → 403;
+      * caller without instance authority → 403 before any lookup (no id oracle);
       * owns ≥1 engagement → 409 (blocked; ownership must be transferred first).
 
     Referential effects (DB-level FKs + explicit snapshot):
@@ -454,7 +554,14 @@ async def delete_user(db: AsyncSession, actor: User, target_id: uuid.UUID) -> No
         onto them and user_id is nulled (ON DELETE SET NULL) — the forensic trail
         survives, never destroyed.
     """
-    target = await db.get(User, target_id)
+    if not is_instance_admin(actor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not permitted to delete this user",
+        )
+    # Locked, so an ownership transfer to this user cannot slip in between the
+    # owned-engagements check and the delete.
+    target = await _lock_user(db, target_id)
     if target is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
@@ -567,7 +674,7 @@ async def search_addable_users(
     """
     # The query is literal text: escape LIKE's own wildcards so "%" or "_"
     # match only themselves rather than every user.
-    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    escaped = query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     pattern = f"%{escaped}%"
     already_members = select(EngagementMember.user_id).where(
         EngagementMember.engagement_id == engagement_id
@@ -581,6 +688,10 @@ async def search_addable_users(
         )
         .where(
             User.id.not_in(already_members),
+            # Root is never added to a crew, and an unverified account belongs to
+            # nobody yet, so neither is offered.
+            User.role != UserRole.ROOT,
+            User.is_verified.is_(True),
             or_(
                 User.name.ilike(pattern, escape="\\"),
                 Credential.identifier.ilike(pattern, escape="\\"),

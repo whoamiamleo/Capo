@@ -29,8 +29,9 @@ class CoverageItemUpdate(BaseModel):
     notes: str | None = None
     adjusted_priority: Priority | None = None
     chaining_flag: bool | None = None
-    # IDs of other coverage items this item is linked to (attack chain).
-    linked_coverage_item_ids: list[uuid.UUID] | None = None
+    # IDs of other coverage items this item is linked to (attack chain). Bounded,
+    # since each id becomes a bind parameter and a board has a few hundred cards.
+    linked_coverage_item_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
 
 
 class CoverageItemRef(BaseModel):

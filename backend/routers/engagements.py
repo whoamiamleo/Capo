@@ -254,8 +254,15 @@ async def search_members(
 ):
     """Find users to add — admins/engagement-managers only (require_engagement_manager).
 
-    Excludes current members; returns name + email (+ id for the add call).
+    Excludes current members, root and unverified accounts; returns name + email
+    (+ id for the add call). At least three characters are required, so the
+    directory cannot be walked one letter at a time.
     """
+    if len(q.strip()) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Type at least three characters to search",
+        )
     return await authz.search_addable_users(db, engagement.id, q)
 
 
@@ -319,10 +326,13 @@ async def grant_manager(
     actor: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Grant the engagement-manager right to an existing (lead) member. Audited."""
-    membership = await authz.set_manager(
+    """Grant the engagement-manager right to an existing (lead) member. Audited
+    when it changes something."""
+    membership, changed = await authz.set_manager(
         db, engagement.id, user_id, grant=True, actor=actor
     )
+    if not changed:
+        return membership
     await _audit_engagement_change(
         db,
         request,
@@ -345,10 +355,13 @@ async def revoke_manager(
     actor: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Revoke the engagement-manager right from a member. Audited."""
-    membership = await authz.set_manager(
+    """Revoke the engagement-manager right from a member. Audited when it changes
+    something."""
+    membership, changed = await authz.set_manager(
         db, engagement.id, user_id, grant=False, actor=actor
     )
+    if not changed:
+        return membership
     await _audit_engagement_change(
         db,
         request,

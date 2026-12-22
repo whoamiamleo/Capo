@@ -140,7 +140,9 @@ def require_engagement_deleter(
     Access is established first (non-members 404, no leak); a member who is neither
     the owner nor an instance admin is refused with 403.
     """
-    if authz.is_instance_admin(user) or engagement.created_by == user.id:
+    if authz.is_instance_admin(user) or (
+        engagement.created_by == user.id and authz.can_own(user)
+    ):
         return engagement
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -158,7 +160,9 @@ def require_engagement_owner_or_admin(
     existence leak); a member who is neither the owner nor an admin/root is then
     refused with 403 — nobody else can initiate a transfer.
     """
-    if authz.is_instance_admin(user) or engagement.created_by == user.id:
+    if authz.is_instance_admin(user) or (
+        engagement.created_by == user.id and authz.can_own(user)
+    ):
         return engagement
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

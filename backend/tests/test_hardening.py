@@ -115,5 +115,5 @@ async def test_member_search_wildcards_are_literal(make_user):
 
     assert await search(tag) >= {plain.id, pct.id}
     assert await search(f"100% {tag}") == {pct.id}
-    assert plain.id not in await search("%")
-    assert plain.id not in await search("_")
+    assert plain.id not in await search("%%%")
+    assert plain.id not in await search("___")

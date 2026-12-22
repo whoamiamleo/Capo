@@ -3,11 +3,67 @@
 ``MaxBodySizeMiddleware`` bounds the size of request bodies. Starlette does not
 limit body size out of the box, so without this a single large (or chunked,
 Content-Length-less) request could exhaust server memory.
+
+``OriginCheckMiddleware`` refuses state-changing requests that a browser marks
+as coming from another site.
 """
 
 from __future__ import annotations
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from config import settings
+
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+class OriginCheckMiddleware:
+    """Refuse a state-changing request from a browser on another origin.
+
+    The session cookie is SameSite=Lax, which stops other SITES but not a sibling
+    subdomain (same site, different origin), and some writes (a body-less POST,
+    a multipart import) need no CORS preflight. So every non-GET request is
+    checked here:
+
+    * an ``Origin`` header must be one of ``BACKEND_CORS_ORIGINS``;
+    * with no ``Origin``, a ``Sec-Fetch-Site`` header (sent by every current
+      browser) must say ``same-origin`` or ``none``.
+
+    A request with neither header is not from a browser page (curl, scripts, the
+    test client) and carries no ambient-credential risk, so it passes.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("method", "GET") in _SAFE_METHODS:
+            await self.app(scope, receive, send)
+            return
+        headers = {k.lower(): v for k, v in scope.get("headers", [])}
+        origin = headers.get(b"origin")
+        fetch_site = headers.get(b"sec-fetch-site")
+        if origin is not None:
+            allowed = origin.decode("latin-1") in settings.BACKEND_CORS_ORIGINS
+        elif fetch_site is not None:
+            allowed = fetch_site in (b"same-origin", b"none")
+        else:
+            allowed = True
+        if allowed:
+            await self.app(scope, receive, send)
+            return
+        body = b'{"detail":"Cross-origin request refused"}'
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 403,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
 
 
 class MaxBodySizeMiddleware:

@@ -15,7 +15,7 @@ from sqlalchemy import text
 
 from config import settings
 from database import engine
-from middleware import MaxBodySizeMiddleware
+from middleware import MaxBodySizeMiddleware, OriginCheckMiddleware
 from ratelimit import RateLimitMiddleware
 from routers import (
     audit_router,
@@ -68,6 +68,9 @@ def build_app() -> FastAPI:
     app.add_middleware(
         MaxBodySizeMiddleware, max_body_bytes=settings.MAX_REQUEST_BODY_BYTES
     )
+
+    # Refuse writes a browser marks as coming from another origin (CSRF).
+    app.add_middleware(OriginCheckMiddleware)
 
     # General per-client rate limit (auth endpoints add a stricter dependency).
     app.add_middleware(RateLimitMiddleware)

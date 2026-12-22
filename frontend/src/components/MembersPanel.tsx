@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { UserRole } from '../api/types'
 import {
   useAddMember,
+  MEMBER_SEARCH_MIN_CHARS,
   useMemberSearch,
   useMembers,
   useRemoveMember,
@@ -132,6 +133,11 @@ export function MembersPanel({ engagementId, ownerId, currentUserId, currentUser
             placeholder="Search by name or email"
             autoComplete="off"
           />
+          {q.trim().length > 0 && q.trim().length < MEMBER_SEARCH_MIN_CHARS && (
+            <span className="muted" style={{ fontSize: 13 }}>
+              Type at least {MEMBER_SEARCH_MIN_CHARS} characters to search.
+            </span>
+          )}
           {search.isFetching && (
             <span className="muted" style={{ fontSize: 13 }}>
               Searching…
@@ -156,7 +162,7 @@ export function MembersPanel({ engagementId, ownerId, currentUserId, currentUser
               ))}
             </div>
           )}
-          {search.data && debouncedQ.trim() && search.data.length === 0 && !search.isFetching && (
+          {search.data && debouncedQ.trim().length >= MEMBER_SEARCH_MIN_CHARS && search.data.length === 0 && !search.isFetching && (
             <span className="muted" style={{ fontSize: 13 }}>
               No matching users.
             </span>

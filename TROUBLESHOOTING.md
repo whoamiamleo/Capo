@@ -74,7 +74,18 @@ refresh.
 **Fix.** The WebSocket reconnects on its own, so a brief Offline is normal. If it stays
 Offline, confirm your reverse proxy forwards `/ws` (the production Caddy config does).
 Note that being removed from the engagement or signing out elsewhere closes the socket
-on purpose.
+on purpose, and that one account may keep at most five live connections open on one
+engagement (`WS_MAX_CONNECTIONS_PER_USER`), so a sixth tab stays Offline.
+
+### Saving anything fails with "Cross-origin request refused" (HTTP 403)
+
+**Symptom.** Pages load, but every change fails with a 403, and the board stays Offline.
+
+**Fix.** The address in your browser bar is not listed in `BACKEND_CORS_ORIGINS`. The
+server refuses writes and live updates from any other origin, to stop cross-site
+requests. Open Capo at the exact origin you configured (scheme, host and port), or add
+that origin to `BACKEND_CORS_ORIGINS` and restart. In development that means
+`http://localhost:5173`, not `http://127.0.0.1:5173`.
 
 ### "Too many attempts" (HTTP 429)
 

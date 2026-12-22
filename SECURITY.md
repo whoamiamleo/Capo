@@ -55,11 +55,27 @@ A single chokepoint (`services/authz.py` and `dependencies.py`) enforces engagem
 membership for HTTP and WebSocket alike, resolving child resources (coverage item to
 engagement to membership). Non-members receive `404`, so a valid engagement id is
 never leaked. Cross-engagement object access (IDOR) and cross-engagement coverage
-links are rejected. `assigned_to` is reconciled against engagement membership.
+links are rejected, with the same answer as an id that does not exist.
+`assigned_to` is reconciled against engagement membership, and removing a member
+unassigns their cards. Role changes and user deletion refuse a caller without
+instance authority before looking up the target, so they reveal no ids either.
+
+**Cross-site writes.** Every request other than GET, HEAD and OPTIONS is refused `403`
+when the browser marks it as coming from another origin: an `Origin` header outside
+`BACKEND_CORS_ORIGINS`, or, with no `Origin`, a `Sec-Fetch-Site` other than
+`same-origin` or `none`. The SameSite=Lax cookie alone does not stop a sibling
+subdomain, and some writes need no CORS preflight. Clients that send neither header
+(curl, scripts) are not browsers and carry no ambient cookie risk.
 
 The **WebSocket** handshake requires a permitted `Origin`, a valid JWT cookie, and
 membership of the subscribed engagement. An open socket is re-validated for its whole
 life (see [WebSocket authorization re-validation cadence](#websocket-authorization-re-validation-cadence)).
+Handshakes are rate limited per IP (`RATE_LIMIT_WS_HANDSHAKE_MAX` a minute). One user
+holds at most `WS_MAX_CONNECTIONS_PER_USER` sockets (default 5) on one engagement,
+so a single member cannot fill the room (`WS_MAX_CONNECTIONS_PER_ENGAGEMENT`) and lock
+teammates out. Slots are claimed before the handshake is accepted, so concurrent
+handshakes cannot overshoot either cap. A client that stops reading is dropped, and
+closing it is bounded by the same send timeout, so it never holds up a broadcast.
 
 ## Roles and ownership
 
@@ -74,7 +90,8 @@ Two separate concepts, both enforced server-side at the chokepoint, never in the
   remove members and grant or revoke the manager right. The creator (recorded in
   `Engagement.created_by`) is seeded as the first manager. Granting it to another lead
   is explicit and opt-in. A lead added as a member inherits nothing, and a consultant
-  can never hold it.
+  can never hold it. Both the manager right and ownership are checked against the
+  global role when used, not only when granted, so a demotion takes effect at once.
 
 Enforced rules and their failure modes (no-existence-leak preserved):
 
@@ -95,7 +112,15 @@ Enforced rules and their failure modes (no-existence-leak preserved):
   rolled-back change leaves no success record.
 - **Grant manager** is refused `422` for a non-lead and `404` for a non-member.
   Removing or revoking the last manager or member is refused `409`, so an engagement
-  can never be orphaned.
+  can never be orphaned. Granting to a manager, or revoking from a plain member,
+  changes nothing and records nothing.
+- **Membership changes serialize.** Add, remove, grant, revoke and transfer lock the
+  engagement row, and a role change or delete locks the user, so two concurrent
+  changes cannot leave an owner who is not a manager. Concurrent duplicate adds and
+  bootstraps succeed once instead of failing.
+- **Member search** (`GET .../member-search`) needs at least three characters and
+  never lists root or unverified accounts. An unverified account cannot be added
+  (`422`), since nobody has yet proved they hold its address.
 
 ### Role hierarchy and assignment invariant
 
@@ -111,6 +136,9 @@ every path:
 - **Hierarchy at the chokepoint** (`PATCH /users/{id}/role`). Only **root** may assign
   or revoke **admin** (`403` otherwise). **Admins or root** may assign
   **lead** or **consultant**. No one changes their own role, root and admins included.
+  Demoting to **consultant** is refused `409` while the user owns engagements (transfer
+  them first), and otherwise clears their manager right on every engagement in the
+  same change.
   The **root** role is never assignable over the network (`403`), and an existing root
   is immutable with no demote, transfer, or deletion by any path (`403`). There is no
   "last admin" guard, because root is the permanent authority floor, so zero admins is

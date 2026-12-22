@@ -37,6 +37,7 @@ from config import settings
 from database import AsyncSessionLocal
 from dependencies import authenticate_token
 from models.user import User
+from ratelimit import ip_key, limiter
 from services import authz
 
 router = APIRouter()
@@ -68,6 +69,37 @@ class ConnectionManager:
 
     def __init__(self) -> None:
         self._rooms: dict[uuid.UUID, dict[WebSocket, _ConnInfo]] = defaultdict(dict)
+        # Slots claimed by handshakes that have passed every check but are still
+        # awaiting accept(). Counted with the room, so concurrent handshakes cannot
+        # all see a free slot and overshoot the caps.
+        self._reserved: dict[uuid.UUID, dict[uuid.UUID, int]] = defaultdict(
+            lambda: defaultdict(int)
+        )
+
+    def reserve(self, engagement_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+        """Claim a slot for ``user_id``, or return False if the room or the user's
+        own allowance is full. Synchronous, so check and claim are one step."""
+        room = self._rooms.get(engagement_id, {})
+        reserved = self._reserved[engagement_id]
+        total = len(room) + sum(reserved.values())
+        mine = sum(1 for info in room.values() if info.user_id == user_id) + reserved[user_id]
+        if (
+            total >= settings.WS_MAX_CONNECTIONS_PER_ENGAGEMENT
+            or mine >= settings.WS_MAX_CONNECTIONS_PER_USER
+        ):
+            return False
+        reserved[user_id] += 1
+        return True
+
+    def release(self, engagement_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        reserved = self._reserved.get(engagement_id)
+        if not reserved or not reserved.get(user_id):
+            return
+        reserved[user_id] -= 1
+        if not reserved[user_id]:
+            del reserved[user_id]
+        if not reserved:
+            self._reserved.pop(engagement_id, None)
 
     async def connect(
         self,
@@ -77,8 +109,12 @@ class ConnectionManager:
         user_id: uuid.UUID,
         token_ver: int,
     ) -> None:
-        await websocket.accept()
-        self._rooms[engagement_id][websocket] = _ConnInfo(user_id, token_ver)
+        """Accept a handshake that already holds a slot from ``reserve``."""
+        try:
+            await websocket.accept()
+            self._rooms[engagement_id][websocket] = _ConnInfo(user_id, token_ver)
+        finally:
+            self.release(engagement_id, user_id)
 
     def disconnect(self, engagement_id: uuid.UUID, websocket: WebSocket) -> None:
         room = self._rooms.get(engagement_id)
@@ -165,14 +201,16 @@ class ConnectionManager:
         results = await asyncio.gather(*(_send(c) for c in deliver))
         stalled = [c for c, ok in zip(deliver, results, strict=True) if not ok]
 
-        for connection in revoked:
-            await _safe_close(connection, _WS_POLICY_VIOLATION)
+        # Out of the room first, then closed, concurrently and each bounded. A
+        # client that stopped reading leaves the server unable to write even the
+        # close frame, so an unbounded close would hang this broadcast, and the
+        # request that triggered it, for as long as the client stays silent.
+        for connection in (*revoked, *stalled, *dead):
             self.disconnect(engagement_id, connection)
-        for connection in stalled:
-            await _safe_close(connection, _WS_TRY_AGAIN_LATER)
-            self.disconnect(engagement_id, connection)
-        for connection in dead:
-            self.disconnect(engagement_id, connection)
+        await asyncio.gather(
+            *(_safe_close(c, _WS_POLICY_VIOLATION) for c in revoked),
+            *(_safe_close(c, _WS_TRY_AGAIN_LATER) for c in stalled),
+        )
 
 
 # Application-wide singleton used by routers to push updates.
@@ -180,9 +218,10 @@ manager = ConnectionManager()
 
 
 async def _safe_close(websocket: WebSocket, code: int) -> None:
-    """Close a socket, swallowing errors if it is already closing/closed."""
+    """Close a socket within the send timeout, swallowing errors if it is already
+    closing or closed, or if the close frame cannot be written in time."""
     try:
-        await websocket.close(code=code)
+        await asyncio.wait_for(websocket.close(code=code), settings.WS_SEND_TIMEOUT_SECONDS)
     except Exception:
         pass
 
@@ -229,6 +268,13 @@ async def coverage_ws(websocket: WebSocket, engagement_id: uuid.UUID) -> None:
     engagement (authorization). For the life of the socket, authorization is then
     re-validated (see the module docstring) so a mid-session revocation applies.
     """
+    # Handshakes bypass the HTTP rate limiter, so they get their own bucket.
+    if settings.RATE_LIMIT_ENABLED:
+        host = websocket.client.host if websocket.client else "unknown"
+        if limiter.check(f"ws:{ip_key(host)}", settings.RATE_LIMIT_WS_HANDSHAKE_MAX, 60) is not None:
+            await websocket.close(code=_WS_TRY_AGAIN_LATER)
+            return
+
     # Reject cross-site hijacking attempts before accepting the handshake.
     if not _origin_allowed(websocket.headers.get("origin")):
         await websocket.close(code=_WS_POLICY_VIOLATION)
@@ -248,8 +294,8 @@ async def coverage_ws(websocket: WebSocket, engagement_id: uuid.UUID) -> None:
         conn_user_id = user.id
         conn_token_ver = user.token_version
 
-    if manager.is_full(engagement_id):
-        await websocket.close(code=_WS_TRY_AGAIN_LATER)  # try again later
+    if not manager.reserve(engagement_id, conn_user_id):
+        await websocket.close(code=_WS_TRY_AGAIN_LATER)  # room or user cap reached
         return
 
     await manager.connect(

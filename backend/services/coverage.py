@@ -11,6 +11,7 @@ import uuid
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -95,36 +96,33 @@ async def bootstrap_engagement_coverage(
             detail="Methodology has no test cases (or does not exist)",
         )
 
-    existing = set(
+    # ON CONFLICT DO NOTHING on (engagement, test case): a card that already
+    # exists, including one a concurrent bootstrap or create just added, is left
+    # alone instead of failing the whole request.
+    created_ids = list(
         (
             await db.execute(
-                select(CoverageItem.test_case_id).where(
-                    CoverageItem.engagement_id == engagement_id,
+                pg_insert(CoverageItem)
+                .values(
+                    [
+                        {
+                            "id": uuid.uuid4(),
+                            "engagement_id": engagement_id,
+                            "test_case_id": test_case_id,
+                            "status": CoverageStatus.NOT_STARTED,
+                        }
+                        for test_case_id in test_case_ids
+                    ]
                 )
+                .on_conflict_do_nothing(index_elements=["engagement_id", "test_case_id"])
+                .returning(CoverageItem.id)
             )
         )
         .scalars()
         .all()
     )
-
-    created_items: list[CoverageItem] = []
-    for test_case_id in test_case_ids:
-        if test_case_id in existing:
-            continue
-        item = CoverageItem(
-            engagement_id=engagement_id,
-            test_case_id=test_case_id,
-            status=CoverageStatus.NOT_STARTED,
-        )
-        db.add(item)
-        created_items.append(item)
-    await db.flush()
-
-    if not created_items:
+    if not created_ids:
         return []
-
-    # ids are assigned by the column default during flush.
-    created_ids = [item.id for item in created_items]
 
     # Re-select with the relationship eagerly loaded so the response can be
     # serialised without triggering async lazy-loads.
@@ -186,19 +184,19 @@ async def update_coverage_item(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="A coverage item cannot be linked to itself",
             )
+        # Only this engagement's items are looked up, so an id from another
+        # engagement and an id that does not exist get the same answer.
         result = await db.execute(
-            select(CoverageItem).where(CoverageItem.id.in_(linked_ids))
+            select(CoverageItem).where(
+                CoverageItem.id.in_(linked_ids),
+                CoverageItem.engagement_id == item.engagement_id,
+            )
         )
         linked = list(result.scalars().all())
-        if any(linked_item.engagement_id != item.engagement_id for linked_item in linked):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Linked coverage items must belong to the same engagement",
-            )
         if len(linked) != len(set(linked_ids)):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="One or more linked_coverage_item_ids do not exist",
+                detail="Linked coverage items must exist in this engagement",
             )
         item.linked_coverage_items = linked
 

@@ -307,11 +307,15 @@ export function useMembers(engagementId: string) {
   })
 }
 
+// The API refuses shorter queries, so the directory cannot be walked a letter
+// at a time. Mirrored here only to avoid sending requests it would refuse.
+export const MEMBER_SEARCH_MIN_CHARS = 3
+
 export function useMemberSearch(engagementId: string, q: string, enabled: boolean) {
   return useQuery({
     queryKey: queryKeys.memberSearch(engagementId, q),
-    queryFn: () => members.search(engagementId, q),
-    enabled: enabled && q.trim().length > 0,
+    queryFn: () => members.search(engagementId, q.trim()),
+    enabled: enabled && q.trim().length >= MEMBER_SEARCH_MIN_CHARS,
   })
 }
 

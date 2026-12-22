@@ -156,6 +156,12 @@ class Settings(BaseSettings):
     # (it reconnects and refetches), so one stalled socket never delays the
     # request that triggered the broadcast or the rest of the room.
     WS_SEND_TIMEOUT_SECONDS: float = 5.0
+    # Sockets one user may hold open on one engagement. Several tabs are normal;
+    # a hundred from one account is someone filling the room to lock others out.
+    WS_MAX_CONNECTIONS_PER_USER: int = 5
+    # Socket handshakes per IP per minute. Each one costs a token check and two
+    # queries, and none of them pass through the HTTP rate limiter.
+    RATE_LIMIT_WS_HANDSHAKE_MAX: int = 60
 
     # --- Database ----------------------------------------------------------
     POSTGRES_HOST: str = "db"
