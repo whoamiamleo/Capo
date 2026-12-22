@@ -44,7 +44,17 @@ async def _load_coverage_item(
 
 
 async def _ensure_engagement(db: AsyncSession, engagement_id: uuid.UUID) -> Engagement:
-    engagement = await db.get(Engagement, engagement_id)
+    """The engagement, held FOR SHARE until the transaction ends. Cards can then
+    be added without racing a delete: a delete in progress is waited for (and
+    this answers 404), and a delete that comes later waits for these cards."""
+    engagement = (
+        await db.execute(
+            select(Engagement)
+            .where(Engagement.id == engagement_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
     if engagement is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

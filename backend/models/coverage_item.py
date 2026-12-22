@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Column,
     DateTime,
     ForeignKey,
@@ -65,6 +66,11 @@ class CoverageItem(UUIDMixin, TimestampMixin, Base):
         # One card per test case per engagement — the model's central invariant.
         UniqueConstraint(
             "engagement_id", "test_case_id", name="uq_coverage_engagement_test_case"
+        ),
+        # Backstop for the API's notes limit (migration 0002).
+        CheckConstraint(
+            "notes IS NULL OR char_length(notes) <= 50000",
+            name="ck_coverage_items_notes_length",
         ),
     )
 

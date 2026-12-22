@@ -24,7 +24,7 @@ class TestCaseSeed(BaseModel):
 
     id: str = Field(..., min_length=1, max_length=64)
     # Explicit within-category sequence (do not infer from list/id order).
-    order: int = Field(..., ge=1)
+    order: int = Field(..., ge=1, le=2_147_483_647)
     name: str = Field(..., min_length=1, max_length=512)
     description: str | None = None
     base_priority: Priority = Priority.MEDIUM
@@ -43,7 +43,7 @@ class CategorySeed(BaseModel):
     key: str = Field(..., min_length=1, max_length=32)
     name: str = Field(..., min_length=1, max_length=255)
     # Explicit methodological position of this category.
-    order: int = Field(..., ge=1)
+    order: int = Field(..., ge=1, le=2_147_483_647)
     test_cases: list[TestCaseSeed] = Field(..., min_length=1)
 
     @model_validator(mode="after")

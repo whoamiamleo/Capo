@@ -197,32 +197,53 @@ async def _create_root_command(email: str, company: str | None) -> None:
         existing = await instance_config.get_company(db)
         chosen = company or existing or _prompt_required("Company name: ")
         await instance_config.set_company(db, chosen)
+        chosen = await instance_config.get_company(db)
         user, created = await create_root(db, email, password)
         await db.commit()
     verb = "Created root" if created else "Reset password for existing root"
+    identifier = _normalise_identifier(email)
     # Governance audit: root provisioning via the host CLI (no request context).
     from models.audit import AuditEventType, AuditOutcome
     from services import audit
 
+    await _audit_cli_company_change(existing, chosen)
     await audit.record(
         event_type=AuditEventType.CREATE_ROOT,
         target_id=user.id,
-        target_email=email,
+        target_email=identifier,
         target_name=user.name,
         outcome=AuditOutcome.SUCCESS,
         detail={"created": created, "via": "host_cli"},
     )
-    print(f"{verb}: {email} (id={user.id})")
+    print(f"{verb}: {identifier} (id={user.id})")
     print(f"Instance company: {chosen}")
+
+
+async def _audit_cli_company_change(before: str | None, after: str | None) -> None:
+    """Record a company change made from the host CLI, shaped like the record the
+    Settings screen writes. No change, no record."""
+    if before == after:
+        return
+    from models.audit import AuditEventType, AuditOutcome
+    from services import audit
+
+    await audit.record(
+        event_type=AuditEventType.SETTINGS_CHANGED,
+        outcome=AuditOutcome.SUCCESS,
+        detail={"changed": {"company": {"old": before, "new": after}}, "via": "host_cli"},
+    )
 
 
 async def _set_company_command(company: str) -> None:
     from services import instance_config
 
     async with AsyncSessionLocal() as db:
+        before = await instance_config.get_company(db)
         await instance_config.set_company(db, company)
+        after = await instance_config.get_company(db)
         await db.commit()
-    print(f"Instance company set to: {company}")
+    await _audit_cli_company_change(before, after)
+    print(f"Instance company set to: {after}")
 
 
 

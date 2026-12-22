@@ -14,6 +14,7 @@ from pydantic import (
     ValidationError,
 )
 
+from schemas.text import DisplayName
 from schemas.user import UserRead
 
 
@@ -66,7 +67,7 @@ class RegisterRequest(BaseModel):
     # silently-ignored escalation attempt.
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(..., min_length=1, max_length=255)
+    name: DisplayName = Field(..., min_length=1, max_length=255)
     email: EmailStr = Field(..., max_length=320)
     password: NewPassword
 

@@ -23,6 +23,6 @@ router = APIRouter(prefix="/instance", tags=["instance"])
 @router.get("", response_model=InstanceConfigRead)
 async def read_instance(
     _user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> InstanceConfigRead:
     return InstanceConfigRead(company=await instance_config.get_company(db))

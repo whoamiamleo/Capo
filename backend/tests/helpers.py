@@ -21,6 +21,12 @@ async def set_role(user_id: str, role: str) -> None:
     from models.user import User
 
     async with AsyncSessionLocal() as session:
+        if role == "root":
+            # One root at a time, as the database requires: tests share one
+            # database, so the previous test's root steps down to admin.
+            await session.execute(
+                update(User).where(User.role == "root").values(role="admin")
+            )
         await session.execute(
             update(User).where(User.id == uuid.UUID(user_id)).values(role=role)
         )

@@ -21,7 +21,7 @@ router = APIRouter(prefix="/notes-policy", tags=["notes-policy"])
 @router.get("", response_model=NotesPolicyRead)
 async def read_notes_policy(
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> NotesPolicyRead:
     return NotesPolicyRead(
         version=notes_policy.POLICY_VERSION,
@@ -39,7 +39,7 @@ async def read_notes_policy(
 )
 async def acknowledge_notes_policy(
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> NotesPolicyAcknowledged:
     ack = await notes_policy.record_acknowledgment(db, user.id)
     return NotesPolicyAcknowledged(

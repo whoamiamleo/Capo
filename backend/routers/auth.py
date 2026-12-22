@@ -106,7 +106,7 @@ def _clear_session_cookie(response: Response) -> None:
     dependencies=[Depends(auth_rate_limit)],
 )
 async def register(
-    data: RegisterRequest, request: Request, db: AsyncSession = Depends(get_db)
+    data: RegisterRequest, request: Request, db: AsyncSession = Depends(get_db, scope="function")
 ) -> MessageResponse:
     """Register an account. ALWAYS returns the same generic response, whether the
     address was free or already taken — matching login, resend-verification and
@@ -168,7 +168,7 @@ async def register(
     dependencies=[Depends(auth_rate_limit)],
 )
 async def verify_email(
-    data: VerifyEmailRequest, request: Request, db: AsyncSession = Depends(get_db)
+    data: VerifyEmailRequest, request: Request, db: AsyncSession = Depends(get_db, scope="function")
 ) -> MessageResponse:
     """Consume a verification token and enable the account, on proof of the
     password chosen at registration. An invalid, expired or used token and a
@@ -201,7 +201,7 @@ async def verify_email(
 async def resend_verification(
     data: ResendVerificationRequest,
     request: Request,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> MessageResponse:
     """Resend the verification email. ALWAYS returns the same generic response, and
     only actually sends when a matching unverified account exists."""
@@ -222,7 +222,7 @@ async def login(
     data: LoginRequest,
     request: Request,
     response: Response,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> User:
     await ensure_login_allowed(request, data.email)
     user = await auth_service.authenticate_local(db, data.email, data.password)
@@ -258,7 +258,7 @@ async def login(
 async def logout(
     request: Request,
     response: Response,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> MessageResponse:
     # The cookie is cleared whatever state the session is in. A session already
     # ended elsewhere (logout on another device, a password change, expiry) must
@@ -293,7 +293,7 @@ async def me(user: User = Depends(get_current_user)) -> User:
 async def request_password_reset(
     data: PasswordResetRequest,
     request: Request,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> MessageResponse:
     """Email a password-reset link. ALWAYS returns the same generic response, and
     only actually sends when a matching verified account exists.
@@ -322,7 +322,7 @@ async def confirm_password_reset(
     data: PasswordResetConfirmRequest,
     request: Request,
     response: Response,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> MessageResponse:
     """Consume a reset token and set the new password.
 
@@ -366,7 +366,7 @@ async def change_password(
     request: Request,
     response: Response,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> MessageResponse:
     """Change your own password. Requires the CURRENT password, so a stolen session
     alone cannot lock the owner out.

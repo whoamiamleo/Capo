@@ -10,9 +10,11 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from models.enums import UserRole
+from schemas.partial import reject_explicit_nulls
+from schemas.text import DisplayName
 
 
 class UserRead(BaseModel):
@@ -36,7 +38,12 @@ class UserSelfUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str | None = Field(default=None, min_length=1, max_length=255)
+    name: DisplayName | None = Field(default=None, min_length=1, max_length=255)
+
+    @model_validator(mode="after")
+    def _no_null_name(self) -> "UserSelfUpdate":
+        reject_explicit_nulls(self, ("name",))
+        return self
 
 
 class UserRoleUpdate(BaseModel):

@@ -191,6 +191,29 @@ reconnects, so one stalled socket never delays the request that caused the broad
 or the rest of the room. Member search treats its query as literal text, so `%` and
 `_` match only themselves.
 
+Input that would reach the database as a 500 is refused at the schema as a 422 or
+answered cleanly instead:
+
+- Notes are capped at 50,000 characters, and scope at 500 entries of 2,000
+  characters each, since every board load carries them. Paging offsets and ordering
+  numbers stay within the database's integer range.
+- An explicit null for a field that must hold a value is a 422.
+- Display names (user, client, company) are trimmed and may not carry control
+  characters, line breaks, or invisible and bidirectional-override characters that
+  let one name pass for another. Free text refuses NUL characters. Any other value
+  the database refuses as invalid (SQLSTATE class 22) is a 422, never a 500.
+- A methodology file nested too deeply or holding an oversized number is a 422.
+- Concurrent duplicates succeed once instead of failing: adding the same member,
+  bootstrapping, acknowledging the notes policy, the first write to instance
+  settings, and importing the same new methodology (catalogue loads hold one
+  advisory lock). Allowlist edits lock the settings row, so two edits cannot
+  overwrite each other, and adding cards holds the engagement, so a delete that
+  races a bootstrap waits or answers 404.
+- Every write commits before its response is sent, so a client always reads its own
+  write.
+- The database backs these rules up (migration 0002): an end date before the start
+  date, a second root, oversized notes and oversized scope are all refused there too.
+
 ## Hardening checklist for production launch
 
 The production stack is **fail-closed**. `entrypoint.prod.sh` runs a config preflight

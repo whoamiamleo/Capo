@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, Integer, String, text
+from sqlalchemy import Boolean, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from database import Base, TimestampMixin, UUIDMixin
@@ -20,6 +20,16 @@ if TYPE_CHECKING:
 
 class User(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "users"
+    __table_args__ = (
+        # At most one root, ever (migration 0002). The CLI is the only path that
+        # writes the role, and this is its backstop.
+        Index(
+            "uq_users_single_root",
+            "role",
+            unique=True,
+            postgresql_where=text("role = 'root'"),
+        ),
+    )
 
     name: Mapped[str] = mapped_column(String(255), index=True)
     role: Mapped[UserRole] = mapped_column(

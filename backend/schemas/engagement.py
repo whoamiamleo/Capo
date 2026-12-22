@@ -4,11 +4,19 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from models.enums import AppComplexity, EngagementStatus, EngagementType
 from schemas.partial import reject_explicit_nulls
+from schemas.text import DisplayName, FreeText
+
+
+# Scope is a short list of targets (hosts, URLs, ranges), not a document.
+SCOPE_MAX_ITEMS = 500
+SCOPE_ITEM_MAX_LENGTH = 2_000
+ScopeItem = Annotated[FreeText, Field(max_length=SCOPE_ITEM_MAX_LENGTH)]
 
 
 class EngagementBase(BaseModel):
@@ -23,12 +31,6 @@ class EngagementBase(BaseModel):
     coverage_goal: int | None = Field(default=None, ge=0, le=100, description="Target coverage %.")
     app_complexity: AppComplexity | None = None
 
-    @model_validator(mode="after")
-    def _validate_dates(self) -> "EngagementBase":
-        if self.start_date and self.end_date and self.end_date < self.start_date:
-            raise ValueError("end_date must not be before start_date")
-        return self
-
 
 class EngagementCreate(EngagementBase):
     # An engagement's lifecycle ALWAYS starts at planning. `status` is therefore
@@ -38,11 +40,22 @@ class EngagementCreate(EngagementBase):
     # non-planning start. Transitions happen afterwards via PATCH (manager-gated).
     model_config = ConfigDict(extra="forbid")
 
+    # Input is held to the strict rules. EngagementRead keeps the plain types, so
+    # a row stored before a rule existed can still be read.
+    client_name: DisplayName = Field(..., min_length=1, max_length=255)
+    scope: list[ScopeItem] = Field(default_factory=list, max_length=SCOPE_MAX_ITEMS)
+
+    @model_validator(mode="after")
+    def _validate_dates(self) -> "EngagementCreate":
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValueError("end_date must not be before start_date")
+        return self
+
 
 class EngagementUpdate(BaseModel):
-    client_name: str | None = Field(default=None, min_length=1, max_length=255)
+    client_name: DisplayName | None = Field(default=None, min_length=1, max_length=255)
     engagement_type: EngagementType | None = None
-    scope: list[str] | None = None
+    scope: list[ScopeItem] | None = Field(default=None, max_length=SCOPE_MAX_ITEMS)
     start_date: date | None = None
     end_date: date | None = None
     status: EngagementStatus | None = None

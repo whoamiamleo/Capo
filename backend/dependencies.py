@@ -58,7 +58,7 @@ async def authenticate_token(db: AsyncSession, token: str | None) -> User | None
 
 
 async def get_current_user(
-    request: Request, db: AsyncSession = Depends(get_db)
+    request: Request, db: AsyncSession = Depends(get_db, scope="function")
 ) -> User:
     """Authenticated principal from the session cookie, or 401."""
     token = request.cookies.get(settings.COOKIE_NAME)
@@ -101,7 +101,7 @@ def require_instance_admin(user: User = Depends(get_current_user)) -> User:
 async def require_engagement_access(
     engagement_id: uuid.UUID,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Engagement:
     """Authn + access for routes carrying ``engagement_id`` in the path.
 
@@ -120,7 +120,7 @@ async def require_engagement_access(
 async def require_engagement_manager(
     engagement: Engagement = Depends(require_engagement_access),
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Engagement:
     """Member-management gate: layers the manager right on top of access.
 
@@ -173,7 +173,7 @@ def require_engagement_owner_or_admin(
 async def require_coverage_item_access(
     coverage_item_id: uuid.UUID,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> CoverageItem:
     """Authn + access for routes carrying ``coverage_item_id`` in the path.
 

@@ -9,9 +9,11 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from config import settings
 from database import engine
@@ -29,6 +31,30 @@ from routers import (
     users_router,
 )
 from websockets import coverage_ws_router
+
+
+def _is_invalid_value(exc: DBAPIError) -> bool:
+    """True when the database (or its driver) refused a value as invalid: a NUL
+    character, a number out of range, malformed text for a typed column. That is
+    the client's input, so it is a 422. Postgres reports it as SQLSTATE class 22
+    (data exception), and asyncpg raises its own DataError before sending."""
+    import asyncpg
+
+    for err in (exc.orig, getattr(exc.orig, "__cause__", None)):
+        if isinstance(err, asyncpg.exceptions.DataError):
+            return True
+        state = getattr(err, "sqlstate", None)
+        if isinstance(state, str) and state.startswith("22"):
+            return True
+    return False
+
+
+async def _invalid_value_handler(request: Request, exc: Exception) -> JSONResponse:
+    """The safety net behind schema validation: input that slips past it and is
+    refused by the database answers 422, not 500. Anything else is re-raised."""
+    if isinstance(exc, DBAPIError) and _is_invalid_value(exc):
+        return JSONResponse(status_code=422, content={"detail": "A submitted value cannot be stored"})
+    raise exc
 
 
 @asynccontextmanager
@@ -63,6 +89,8 @@ def build_app() -> FastAPI:
         version=settings.VERSION,
         lifespan=lifespan,
     )
+
+    app.add_exception_handler(DBAPIError, _invalid_value_handler)
 
     # Bound request body size (defends against memory-exhaustion DoS).
     app.add_middleware(

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
@@ -16,6 +18,28 @@ from services.registration import (
     normalize_emails,
     normalize_emails_strict,
 )
+
+
+class AlreadyListed(ValueError):
+    """The value is already in the allowlist (a conflict, not malformed input)."""
+
+
+async def _locked_row(db: AsyncSession) -> InstanceConfig:
+    """The singleton row, created if missing, locked FOR UPDATE until the
+    transaction ends. Every write goes through it, so two writers on a fresh
+    instance cannot both insert the row, and two read-modify-write edits of an
+    allowlist cannot overwrite each other."""
+    await db.execute(
+        pg_insert(InstanceConfig).values(id=SINGLETON_ID).on_conflict_do_nothing(index_elements=["id"])
+    )
+    return (
+        await db.execute(
+            select(InstanceConfig)
+            .where(InstanceConfig.id == SINGLETON_ID)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
 
 
 async def get_company(db: AsyncSession) -> str | None:
@@ -46,12 +70,8 @@ async def set_company(db: AsyncSession, company: str) -> InstanceConfig:
         raise ValueError(
             f"Company name must be at most {COMPANY_MAX_LENGTH} characters."
         )
-    row = await db.get(InstanceConfig, SINGLETON_ID)
-    if row is None:
-        row = InstanceConfig(id=SINGLETON_ID, company=cleaned)
-        db.add(row)
-    else:
-        row.company = cleaned
+    row = await _locked_row(db)
+    row.company = cleaned
     await db.flush()
     return row
 
@@ -68,12 +88,8 @@ async def get_notes_policy_enabled(db: AsyncSession) -> bool:
 
 async def set_notes_policy_enabled(db: AsyncSession, enabled: bool) -> InstanceConfig:
     """Create or update the singleton config row's notes-policy enablement."""
-    row = await db.get(InstanceConfig, SINGLETON_ID)
-    if row is None:
-        row = InstanceConfig(id=SINGLETON_ID, notes_policy_enabled=enabled)
-        db.add(row)
-    else:
-        row.notes_policy_enabled = enabled
+    row = await _locked_row(db)
+    row.notes_policy_enabled = enabled
     await db.flush()
     return row
 
@@ -112,46 +128,44 @@ async def set_allowed_registration_domains(
     via the granular add/remove path or a raw list PUT). An empty list is allowed
     and closes domain-based registration."""
     normalized = normalize_domains_strict(domains)
-    row = await db.get(InstanceConfig, SINGLETON_ID)
-    if row is None:
-        row = InstanceConfig(id=SINGLETON_ID, allowed_registration_domains=normalized)
-        db.add(row)
-    else:
-        row.allowed_registration_domains = normalized
+    row = await _locked_row(db)
+    row.allowed_registration_domains = normalized
     await db.flush()
     return row
 
 
 async def add_allowed_registration_domain(
     db: AsyncSession, domain: str
-) -> list[str]:
+) -> str:
     """Add ONE domain to the allowlist (validated + normalized individually).
 
-    Raises ``ValueError`` on a malformed domain or a duplicate. Materializes the
-    current *effective* list (DB → env) into the DB so the first edit makes the
-    allowlist explicit. Returns the new effective list."""
+    Raises ``ValueError`` on a malformed domain and ``AlreadyListed`` on a
+    duplicate. Materializes the current *effective* list (DB → env) into the DB so
+    the first edit makes the allowlist explicit. Returns the normalized domain."""
     normalized = normalize_domain_strict(domain)  # raises on malformed
+    await _locked_row(db)  # held until commit: no lost update
     current = await get_allowed_registration_domains(db)
     if normalized in current:
-        raise ValueError(f"'{normalized}' is already in the allowlist")
+        raise AlreadyListed(f"'{normalized}' is already in the allowlist")
     await set_allowed_registration_domains(db, [*current, normalized])
-    return [*current, normalized]
+    return normalized
 
 
 async def remove_allowed_registration_domain(
     db: AsyncSession, domain: str
-) -> list[str]:
+) -> str:
     """Remove ONE domain from the allowlist. Raises ``ValueError`` if it is not
     present. The allowlist MAY become empty — emptying both allowlists simply
     closes registration (a valid state), so there is no last-entry constraint.
-    Returns the new effective list."""
+    Returns the normalized domain removed."""
     target = normalize_domain(domain) or domain.strip().lower()
+    await _locked_row(db)  # held until commit: no lost update
     current = await get_allowed_registration_domains(db)
     if target not in current:
         raise ValueError(f"'{target}' is not in the allowlist")
     remaining = [d for d in current if d != target]
     await set_allowed_registration_domains(db, remaining)
-    return remaining
+    return target
 
 
 # --- Explicit-email allowlist ---------------------------------------------
@@ -175,37 +189,35 @@ async def set_allowed_registration_emails(
     element RAISES ``ValueError`` — a bad address can never be persisted. An EMPTY
     list is allowed (the email allowlist may legitimately be empty)."""
     normalized = normalize_emails_strict(emails)
-    row = await db.get(InstanceConfig, SINGLETON_ID)
-    if row is None:
-        row = InstanceConfig(id=SINGLETON_ID, allowed_registration_emails=normalized)
-        db.add(row)
-    else:
-        row.allowed_registration_emails = normalized
+    row = await _locked_row(db)
+    row.allowed_registration_emails = normalized
     await db.flush()
     return row
 
 
-async def add_allowed_registration_email(db: AsyncSession, email: str) -> list[str]:
+async def add_allowed_registration_email(db: AsyncSession, email: str) -> str:
     """Add ONE address to the allowlist (validated + normalized individually).
 
-    Raises ``ValueError`` on a malformed address or a duplicate. Returns the new
-    list."""
+    Raises ``ValueError`` on a malformed address and ``AlreadyListed`` on a
+    duplicate. Returns the normalized address."""
     normalized = normalize_email_strict(email)  # raises on malformed
+    await _locked_row(db)  # held until commit: no lost update
     current = await get_allowed_registration_emails(db)
     if normalized in current:
-        raise ValueError(f"'{normalized}' is already in the allowlist")
+        raise AlreadyListed(f"'{normalized}' is already in the allowlist")
     await set_allowed_registration_emails(db, [*current, normalized])
-    return [*current, normalized]
+    return normalized
 
 
-async def remove_allowed_registration_email(db: AsyncSession, email: str) -> list[str]:
+async def remove_allowed_registration_email(db: AsyncSession, email: str) -> str:
     """Remove ONE address from the allowlist. Raises ``ValueError`` if it is not
     present. No last-entry constraint — the email allowlist may become empty.
-    Returns the new list."""
+    Returns the normalized address removed."""
     target = normalize_email(email) or email.strip().lower()
+    await _locked_row(db)  # held until commit: no lost update
     current = await get_allowed_registration_emails(db)
     if target not in current:
         raise ValueError(f"'{target}' is not in the allowlist")
     remaining = [e for e in current if e != target]
     await set_allowed_registration_emails(db, remaining)
-    return remaining
+    return target

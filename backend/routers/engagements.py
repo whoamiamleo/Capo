@@ -32,6 +32,7 @@ from models.audit import AuditEventType, AuditOutcome
 from models.engagement import Engagement
 from models.enums import EngagementRole
 from models.user import User
+from schemas.paging import MAX_OFFSET
 from schemas.engagement import (
     EngagementCreate,
     EngagementRead,
@@ -84,7 +85,7 @@ async def _audit_engagement_change(
 async def create_engagement(
     data: EngagementCreate,
     user: User = Depends(require_can_create_engagement),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Engagement:
     engagement = Engagement(**data.model_dump(), created_by=user.id)
     db.add(engagement)
@@ -99,10 +100,10 @@ async def create_engagement(
 
 @router.get("", response_model=list[EngagementRead])
 async def list_engagements(
-    skip: int = Query(0, ge=0),
+    skip: int = Query(0, ge=0, le=MAX_OFFSET),
     limit: int = Query(100, ge=1, le=settings.MAX_PAGE_LIMIT),
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> list[Engagement]:
     query = select(Engagement).order_by(Engagement.created_at.desc(), Engagement.id)
     # Root/admins see the whole instance; everyone else only their memberships
@@ -127,7 +128,7 @@ async def get_engagement(
 async def update_engagement(
     data: EngagementUpdate,
     engagement: Engagement = Depends(require_engagement_manager),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Engagement:
     """Edit engagement configuration (scope, dates, status, budget, coverage goal,
     …). This reconfigures the engagement itself, so it is a MANAGER-level action
@@ -157,7 +158,7 @@ async def delete_engagement(
     request: Request,
     engagement: Engagement = Depends(require_engagement_deleter),
     actor: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Response:
     """Hard-delete an engagement and, by DB cascade, its memberships and coverage
     items. Owner or instance admin/root only. Audited."""
@@ -181,7 +182,7 @@ async def transfer_ownership(
     request: Request,
     engagement: Engagement = Depends(require_engagement_owner_or_admin),
     actor: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Engagement:
     """Transfer engagement ownership to an existing, eligible member.
 
@@ -228,7 +229,7 @@ async def transfer_ownership(
 @router.get("/{engagement_id}/coverage-summary")
 async def coverage_summary(
     engagement: Engagement = Depends(require_engagement_access),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict:
     return await coverage_service.coverage_summary(db, engagement.id)
 
@@ -240,7 +241,7 @@ async def coverage_summary(
 @router.get("/{engagement_id}/members", response_model=list[MemberDetail])
 async def list_members(
     engagement: Engagement = Depends(require_engagement_access),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     # Any member may view the roster (name/email/role/manager status).
     return await authz.list_members_detailed(db, engagement.id)
@@ -250,7 +251,7 @@ async def list_members(
 async def search_members(
     q: str = Query(..., min_length=1, max_length=255),
     engagement: Engagement = Depends(require_engagement_manager),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Find users to add — admins/engagement-managers only (require_engagement_manager).
 
@@ -276,7 +277,7 @@ async def add_member(
     request: Request,
     engagement: Engagement = Depends(require_engagement_manager),
     actor: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     # Adding a member never confers management — that is a separate, explicit
     # grant (PUT .../manager), even for a global lead.
@@ -303,7 +304,7 @@ async def remove_member(
     request: Request,
     engagement: Engagement = Depends(require_engagement_manager),
     actor: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Response:
     await authz.remove_member(db, engagement.id, user_id, actor=actor)
     await _audit_engagement_change(
@@ -324,7 +325,7 @@ async def grant_manager(
     request: Request,
     engagement: Engagement = Depends(require_engagement_manager),
     actor: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Grant the engagement-manager right to an existing (lead) member. Audited
     when it changes something."""
@@ -353,7 +354,7 @@ async def revoke_manager(
     request: Request,
     engagement: Engagement = Depends(require_engagement_manager),
     actor: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Revoke the engagement-manager right from a member. Audited when it changes
     something."""

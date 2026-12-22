@@ -64,7 +64,7 @@ async def _current_settings(db: AsyncSession) -> InstanceSettingsRead:
 @router.get("", response_model=InstanceSettingsRead)
 async def read_settings(
     _root: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> InstanceSettingsRead:
     return await _current_settings(db)
 
@@ -74,7 +74,7 @@ async def update_settings(
     payload: InstanceSettingsUpdate,
     request: Request,
     root: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> InstanceSettingsRead:
     before = await _current_settings(db)
     await instance_config.set_notes_policy_enabled(db, payload.notes_policy_enabled)
@@ -132,7 +132,7 @@ async def update_company(
     payload: CompanyUpdate,
     request: Request,
     root: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> InstanceSettingsRead:
     """Set the instance-wide company name from the running app. Root-only (enforced
     here at the chokepoint). Writes the SAME instance-config row the host CLI
@@ -164,28 +164,26 @@ async def add_registration_domain(
     payload: RegistrationDomainAdd,
     request: Request,
     root: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> InstanceSettingsRead:
     """Add ONE allowed registration domain, validated + normalized server-side
     with the same logic registration uses. Malformed → 422; duplicate → 409."""
     _require_mail_to_open_registration()
     try:
-        await instance_config.add_allowed_registration_domain(db, payload.domain)
+        added = await instance_config.add_allowed_registration_domain(db, payload.domain)
+    except instance_config.AlreadyListed as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ValueError as exc:
-        # "already in the allowlist" → conflict; anything else → malformed input.
-        code = (
-            status.HTTP_409_CONFLICT
-            if "already" in str(exc)
-            else status.HTTP_422_UNPROCESSABLE_CONTENT
-        )
-        raise HTTPException(status_code=code, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
     await audit.record_for_user(
         db,
         event_type=AuditEventType.SETTINGS_CHANGED,
         actor=root,
         request=request,
         outcome=AuditOutcome.SUCCESS,
-        detail={"added_registration_domain": payload.domain.strip().lower()},
+        detail={"added_registration_domain": added},
     )
     return await _current_settings(db)
 
@@ -195,13 +193,13 @@ async def remove_registration_domain(
     domain: str,
     request: Request,
     root: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> InstanceSettingsRead:
     """Remove ONE allowed registration domain. Not present → 404. The domain
     allowlist MAY be emptied (no last-entry constraint) — emptying both allowlists
     just closes registration, a valid state."""
     try:
-        await instance_config.remove_allowed_registration_domain(db, domain)
+        removed = await instance_config.remove_allowed_registration_domain(db, domain)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -212,7 +210,7 @@ async def remove_registration_domain(
         actor=root,
         request=request,
         outcome=AuditOutcome.SUCCESS,
-        detail={"removed_registration_domain": domain.strip().lower()},
+        detail={"removed_registration_domain": removed},
     )
     return await _current_settings(db)
 
@@ -223,28 +221,27 @@ async def add_registration_email(
     payload: RegistrationEmailAdd,
     request: Request,
     root: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> InstanceSettingsRead:
     """Add ONE allowed registration email, validated + normalized server-side with
     the same spoof-resistant parse registration uses. Malformed → 422; duplicate →
     409."""
     _require_mail_to_open_registration()
     try:
-        await instance_config.add_allowed_registration_email(db, payload.email)
+        added = await instance_config.add_allowed_registration_email(db, payload.email)
+    except instance_config.AlreadyListed as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ValueError as exc:
-        code = (
-            status.HTTP_409_CONFLICT
-            if "already" in str(exc)
-            else status.HTTP_422_UNPROCESSABLE_CONTENT
-        )
-        raise HTTPException(status_code=code, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
     await audit.record_for_user(
         db,
         event_type=AuditEventType.SETTINGS_CHANGED,
         actor=root,
         request=request,
         outcome=AuditOutcome.SUCCESS,
-        detail={"added_registration_email": payload.email.strip().lower()},
+        detail={"added_registration_email": added},
     )
     return await _current_settings(db)
 
@@ -254,12 +251,12 @@ async def remove_registration_email(
     email: str,
     request: Request,
     root: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> InstanceSettingsRead:
     """Remove ONE allowed registration email. Not present → 404. The email
     allowlist may be emptied (no last-entry constraint, unlike domains)."""
     try:
-        await instance_config.remove_allowed_registration_email(db, email)
+        removed = await instance_config.remove_allowed_registration_email(db, email)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -270,6 +267,6 @@ async def remove_registration_email(
         actor=root,
         request=request,
         outcome=AuditOutcome.SUCCESS,
-        detail={"removed_registration_email": email.strip().lower()},
+        detail={"removed_registration_email": removed},
     )
     return await _current_settings(db)

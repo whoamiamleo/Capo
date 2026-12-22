@@ -14,6 +14,7 @@ import uuid
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.credential import Credential
@@ -95,17 +96,30 @@ async def record_acknowledgment(
             Credential.user_id == user_id, Credential.type == CredentialType.LOCAL
         )
     )
-    ack = NotesPolicyAcknowledgment(
-        user_id=user_id,
-        user_email=email,
-        user_name=user.name if user else None,
-        policy_version=POLICY_VERSION,
-        policy_text=POLICY_TEXT,
+    # ON CONFLICT DO NOTHING: two acknowledgments sent at once (a double click,
+    # two tabs) both succeed, and the record exists once.
+    await db.execute(
+        pg_insert(NotesPolicyAcknowledgment)
+        .values(
+            id=uuid.uuid4(),
+            user_id=user_id,
+            user_email=email,
+            user_name=user.name if user else None,
+            policy_version=POLICY_VERSION,
+            policy_text=POLICY_TEXT,
+        )
+        .on_conflict_do_nothing(constraint="uq_notes_ack_user_version")
     )
-    db.add(ack)
-    await db.flush()
-    await db.refresh(ack)
-    return ack
+    return (
+        await db.execute(
+            select(NotesPolicyAcknowledgment)
+            .where(
+                NotesPolicyAcknowledgment.user_id == user_id,
+                NotesPolicyAcknowledgment.policy_version == POLICY_VERSION,
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
 
 
 async def ensure_can_write_notes(db: AsyncSession, user: User) -> None:

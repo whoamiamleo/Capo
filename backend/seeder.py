@@ -32,7 +32,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import AsyncSessionLocal
@@ -101,8 +101,22 @@ async def _get_or_create_methodology(
     return methodology
 
 
+# Arbitrary fixed key for the transaction-level advisory lock that serializes
+# catalogue loads (in-app import, the boot seeder, make prod-seed).
+_CATALOGUE_LOCK_KEY = 0x6361706F  # "capo"
+
+
+async def lock_catalogue(db: AsyncSession) -> None:
+    """Hold the catalogue-load lock until the transaction ends. Two loads of the
+    same new methodology would otherwise both see it missing, both insert it,
+    and one would fail on the unique (name, version) constraint. Re-entrant
+    within one transaction."""
+    await db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _CATALOGUE_LOCK_KEY})
+
+
 async def seed_methodology(db: AsyncSession, seed: MethodologySeed) -> SeedResult:
     """Upsert a methodology and its test cases idempotently. Caller commits."""
+    await lock_catalogue(db)
     methodology = await _get_or_create_methodology(db, seed)
     result = SeedResult(methodology=seed.name, version=seed.version)
 

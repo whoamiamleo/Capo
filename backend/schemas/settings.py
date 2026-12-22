@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from schemas.text import DisplayName
+
 
 class InstanceSettingsRead(BaseModel):
     """Instance-wide, root-managed settings."""
@@ -44,7 +46,7 @@ class CompanyUpdate(BaseModel):
     non-empty / max-length authoritatively; these bounds reject the obvious cases
     early with a field-level error."""
 
-    company: str = Field(..., min_length=1, max_length=255)
+    company: DisplayName = Field(..., min_length=1, max_length=255)
 
 
 class RegistrationDomainAdd(BaseModel):

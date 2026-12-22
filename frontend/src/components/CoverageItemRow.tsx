@@ -138,6 +138,8 @@ export function CoverageItemRow({
                   id={`notes-${item.id}`}
                   className="notes-input"
                   rows={3}
+                  // The API refuses longer notes (every board load carries them).
+                  maxLength={50000}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                 />

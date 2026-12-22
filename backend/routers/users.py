@@ -31,7 +31,7 @@ async def get_me(user: User = Depends(get_current_user)) -> User:
 async def update_me(
     data: UserSelfUpdate,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> User:
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(user, field, value)
@@ -46,7 +46,7 @@ async def set_user_role(
     data: UserRoleUpdate,
     request: Request,
     actor: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> User:
     """Assign a user's global role.
 
@@ -81,7 +81,7 @@ async def delete_user(
     user_id: uuid.UUID,
     request: Request,
     actor: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Response:
     """Delete a user.
 
@@ -113,7 +113,7 @@ async def delete_user(
 @router.get("", response_model=list[UserAdminView])
 async def list_users(
     _admin: User = Depends(require_instance_admin),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     """List every user (name, email, role) for the admin Users screen.
 
@@ -126,7 +126,7 @@ async def list_users(
 async def get_user(
     user_id: uuid.UUID,
     _admin: User = Depends(require_instance_admin),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> User:
     """Read one user's profile — admin/root only, consistent with the directory
     list (``GET /users``). A non-admin has no need to resolve arbitrary users by id

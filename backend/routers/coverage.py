@@ -27,6 +27,7 @@ from models.coverage_item import CoverageItem
 from models.engagement import Engagement
 from models.enums import CoverageStatus
 from models.user import User
+from schemas.paging import MAX_OFFSET
 from schemas.chaining import ChainNode
 from schemas.coverage_item import (
     CoverageItemCreate,
@@ -95,7 +96,7 @@ def _item_event(item: CoverageItem, event: str) -> CoverageEvent:
 async def create_coverage_item(
     data: CoverageItemCreate,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     # Access first (non-members get 404, no existence leak), then the manager
     # right (403), and only then anything that could reveal existing rows.
@@ -115,10 +116,10 @@ async def list_coverage_items(
     engagement_id: uuid.UUID = Query(...),
     assigned_to: uuid.UUID | None = None,
     status_filter: CoverageStatus | None = Query(default=None, alias="status"),
-    skip: int = Query(0, ge=0),
+    skip: int = Query(0, ge=0, le=MAX_OFFSET),
     limit: int = Query(500, ge=1, le=settings.MAX_PAGE_LIMIT),
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     await authz.ensure_access(db, user, engagement_id)
     return await svc.list_coverage_items(
@@ -143,7 +144,7 @@ async def update_coverage_item(
     data: CoverageItemUpdate,
     item: CoverageItem = Depends(require_coverage_item_access),
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     await _ensure_assignee_is_member(db, data.assigned_to, item.engagement_id)
     # Writing notes requires a current notes-policy acknowledgment (reading is
@@ -185,7 +186,7 @@ async def update_coverage_item(
 async def delete_coverage_item(
     item: CoverageItem = Depends(require_coverage_item_access),
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     # Access first (non-members already got 404), then the manager right (403).
     await authz.ensure_manager(db, user, item.engagement_id)
@@ -208,7 +209,7 @@ async def delete_coverage_item(
 async def bootstrap_coverage(
     methodology_id: uuid.UUID = Query(...),
     engagement: Engagement = Depends(require_engagement_manager),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Populate an engagement with a coverage item per methodology test case.
     Manager right required."""

@@ -35,8 +35,8 @@ class TestCaseBase(BaseModel):
     external_id: str | None = Field(default=None, max_length=64)
     category: str = Field(..., min_length=1, max_length=255)
     # Explicit methodological ordering (see TestCase model).
-    category_order: int = Field(default=0, ge=0)
-    order_index: int = Field(default=0, ge=0)
+    category_order: int = Field(default=0, ge=0, le=2_147_483_647)
+    order_index: int = Field(default=0, ge=0, le=2_147_483_647)
     name: str = Field(..., min_length=1, max_length=512)
     description: str | None = None
     reference_url: str | None = Field(default=None, max_length=1024)

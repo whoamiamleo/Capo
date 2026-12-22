@@ -6,7 +6,7 @@ import uuid
 from datetime import date
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Date, ForeignKey, Integer, String
+from sqlalchemy import CheckConstraint, Date, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -21,6 +21,18 @@ if TYPE_CHECKING:
 
 class Engagement(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "engagements"
+    __table_args__ = (
+        # Backstops for the API's own rules (migration 0002).
+        CheckConstraint(
+            "start_date IS NULL OR end_date IS NULL OR end_date >= start_date",
+            name="ck_engagements_dates",
+        ),
+        CheckConstraint(
+            "scope IS NULL OR CASE WHEN jsonb_typeof(scope) = 'array' "
+            "THEN jsonb_array_length(scope) <= 500 ELSE false END",
+            name="ck_engagements_scope_size",
+        ),
+    )
 
     client_name: Mapped[str] = mapped_column(String(255), index=True)
     engagement_type: Mapped[EngagementType] = mapped_column(

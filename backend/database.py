@@ -85,6 +85,9 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """Yield a transactional database session.
 
     Commits on success, rolls back on error, and always closes the session.
+    Routes take it as ``Depends(get_db, scope="function")`` so the commit
+    finishes before the response is sent. With FastAPI's default request scope
+    it would run after, and a client could read its own write as missing.
     """
     async with AsyncSessionLocal() as session:
         try:

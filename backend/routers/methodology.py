@@ -35,6 +35,7 @@ from database import get_db
 from dependencies import get_current_user, require_root
 from models.audit import AuditEventType, AuditOutcome
 from models.user import User
+from schemas.paging import MAX_OFFSET
 from schemas.methodology import (
     MethodologyCreate,
     MethodologyImportResult,
@@ -45,7 +46,7 @@ from schemas.methodology import (
 )
 from schemas.seed import MethodologySeed
 from schemas.test_case import TestCaseCreate, TestCaseRead, TestCaseUpdate
-from seeder import seed_methodology
+from seeder import lock_catalogue, seed_methodology
 from services import audit
 from services import methodology as svc
 
@@ -100,7 +101,7 @@ async def create_methodology(
     data: MethodologyCreate,
     request: Request,
     actor: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     methodology = await svc.create_methodology(db, data)
     await _audit_catalogue(
@@ -121,7 +122,7 @@ async def import_methodology(
     file: UploadFile = File(...),
     confirm: bool = Form(False),
     root: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> MethodologyImportResult:
     """Import a methodology from an uploaded JSON file — ROOT ONLY.
 
@@ -145,10 +146,13 @@ async def import_methodology(
         )
     try:
         data = json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
+        # ValueError covers malformed JSON, bad UTF-8 and integers too long to
+        # parse. RecursionError is nesting deeper than the parser allows.
+        reason = "it is nested too deeply" if isinstance(exc, RecursionError) else str(exc)
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"Uploaded file is not valid JSON: {exc}",
+            detail=f"Uploaded file is not valid JSON: {reason}",
         ) from exc
 
     try:
@@ -159,6 +163,8 @@ async def import_methodology(
             detail=_seed_error_message(exc),
         ) from exc
 
+    # Serialize with any other catalogue load before deciding create or update.
+    await lock_catalogue(db)
     existing = await svc.get_methodology_by_name_version(db, seed.name, seed.version)
     in_use = (
         await svc.count_engagements_using_methodology(db, existing.id) if existing else 0
@@ -212,9 +218,9 @@ async def import_methodology(
 
 @methodologies.get("", response_model=list[MethodologyRead])
 async def list_methodologies(
-    skip: int = Query(0, ge=0),
+    skip: int = Query(0, ge=0, le=MAX_OFFSET),
     limit: int = Query(100, ge=1, le=settings.MAX_PAGE_LIMIT),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     return await svc.list_methodologies(db, skip=skip, limit=limit)
 
@@ -223,7 +229,7 @@ async def list_methodologies(
 @methodologies.get("/usage", response_model=list[MethodologyUsage])
 async def list_methodologies_usage(
     _root: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Every methodology with its test-case count and engagement-usage count, for
     the root management view. ROOT only (consistent with the rest of the catalogue
@@ -233,7 +239,7 @@ async def list_methodologies_usage(
 
 @methodologies.get("/{methodology_id}", response_model=MethodologyReadWithTestCases)
 async def get_methodology(
-    methodology_id: uuid.UUID, db: AsyncSession = Depends(get_db)
+    methodology_id: uuid.UUID, db: AsyncSession = Depends(get_db, scope="function")
 ):
     return await svc.get_methodology_with_test_cases(db, methodology_id)
 
@@ -244,7 +250,7 @@ async def update_methodology(
     data: MethodologyUpdate,
     request: Request,
     actor: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     methodology = await svc.update_methodology(db, methodology_id, data)
     await _audit_catalogue(
@@ -265,7 +271,7 @@ async def delete_methodology(
     methodology_id: uuid.UUID,
     request: Request,
     actor: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     # Load first so the audit record captures the (about-to-vanish) identity.
     methodology = await svc.get_methodology(db, methodology_id)
@@ -290,7 +296,7 @@ async def create_test_case(
     data: TestCaseCreate,
     request: Request,
     actor: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     test_case = await svc.create_test_case(db, data)
     await _audit_catalogue(
@@ -310,9 +316,9 @@ async def create_test_case(
 async def list_test_cases(
     methodology_id: uuid.UUID | None = None,
     category: str | None = Query(default=None, max_length=255),
-    skip: int = Query(0, ge=0),
+    skip: int = Query(0, ge=0, le=MAX_OFFSET),
     limit: int = Query(200, ge=1, le=settings.MAX_PAGE_LIMIT),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     return await svc.list_test_cases(
         db,
@@ -325,7 +331,7 @@ async def list_test_cases(
 
 @test_cases.get("/{test_case_id}", response_model=TestCaseRead)
 async def get_test_case(
-    test_case_id: uuid.UUID, db: AsyncSession = Depends(get_db)
+    test_case_id: uuid.UUID, db: AsyncSession = Depends(get_db, scope="function")
 ):
     return await svc.get_test_case(db, test_case_id)
 
@@ -336,7 +342,7 @@ async def update_test_case(
     data: TestCaseUpdate,
     request: Request,
     actor: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     test_case = await svc.update_test_case(db, test_case_id, data)
     await _audit_catalogue(
@@ -355,7 +361,7 @@ async def delete_test_case(
     test_case_id: uuid.UUID,
     request: Request,
     actor: User = Depends(require_root),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     # Load first so the audit record captures the (about-to-vanish) identity.
     test_case = await svc.get_test_case(db, test_case_id)

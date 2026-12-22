@@ -22,13 +22,33 @@ from schemas.methodology import MethodologyCreate, MethodologyUpdate
 from schemas.test_case import TestCaseCreate, TestCaseUpdate
 
 
+def _sqlstate(exc: IntegrityError) -> str | None:
+    for err in (exc.orig, getattr(exc.orig, "__cause__", None)):
+        state = getattr(err, "sqlstate", None)
+        if isinstance(state, str):
+            return state
+    return None
+
+
 async def _flush_or_conflict(db: AsyncSession, detail: str) -> None:
     """Flush, turning a unique-constraint violation into a clean 409. The
-    request transaction is then rolled back by the session dependency."""
+    request transaction is then rolled back by the session dependency.
+
+    Only a unique violation (23505) is a duplicate. A foreign-key violation
+    (23503) means something referenced was deleted meanwhile, so it is a 409 that
+    says so. Any other integrity error is a bug and is not disguised."""
     try:
         await db.flush()
     except IntegrityError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from exc
+        state = _sqlstate(exc)
+        if state == "23505":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from exc
+        if state == "23503":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Something this refers to was removed meanwhile. Reload and try again.",
+            ) from exc
+        raise
 
 
 _DUPLICATE_METHODOLOGY = "A methodology with this name and version already exists"
