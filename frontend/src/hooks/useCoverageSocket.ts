@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import type { ChainUnlockedData, CoverageEvent } from '../api/types'
+import { engagements } from '../api/endpoints'
+import type { ChainUnlockedData } from '../api/types'
 import { queryKeys } from '../lib/queryClient'
 
 interface SocketState {
@@ -13,6 +14,8 @@ interface SocketState {
 const POLICY_VIOLATION = 1008
 const BASE_DELAY_MS = 1_000
 const MAX_DELAY_MS = 30_000
+/** Reconnects allowed after policy closes, until a connection stays open. */
+const MAX_POLICY_RETRIES = 3
 
 /** Exponential backoff with ±20% jitter, so a restarted server is not hit by
  * every client at the same instant. attempt 0 → ~1s, then 2s, 4s … capped. */
@@ -23,7 +26,22 @@ function reconnectDelay(attempt: number): number {
 
 function socketUrl(engagementId: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${proto}//${window.location.host}/ws/engagements/${engagementId}/coverage`
+  const id = encodeURIComponent(engagementId)
+  return `${proto}//${window.location.host}/ws/engagements/${id}/coverage`
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+const isChainNode = (v: unknown): boolean =>
+  isObject(v) && typeof v.coverage_item_id === 'string' && typeof v.name === 'string'
+
+/** A chain.unlocked payload the banner can render, or null. Socket data is
+ * checked before use, never trusted as typed. */
+function chainData(v: unknown): ChainUnlockedData | null {
+  if (!isObject(v) || !isChainNode(v.source) || !Array.isArray(v.suggestions)) return null
+  if (!v.suggestions.every(isChainNode)) return null
+  return v as unknown as ChainUnlockedData
 }
 
 /**
@@ -46,6 +64,7 @@ export function useCoverageSocket(
     let closed = false
     let ws: WebSocket | null = null
     let attempt = 0
+    let policyRetries = 0
 
     // Coalesce a burst of events (one dense Pwn emits updated + several created
     // + chain.unlocked) into a single trailing refetch, so the board reconciles
@@ -63,6 +82,7 @@ export function useCoverageSocket(
       ws = new WebSocket(socketUrl(engagementId))
       ws.onopen = () => {
         attempt = 0
+        policyRetries = 0
         setConnected(true)
       }
       ws.onclose = (ev) => {
@@ -72,19 +92,32 @@ export function useCoverageSocket(
         // handshake without saying why), so recheck it. If it is gone, the page
         // shows that and disables this hook, which ends the retries.
         qc.invalidateQueries({ queryKey: queryKeys.engagement(engagementId) })
-        // The server said the session or membership is no longer valid:
-        // retrying cannot succeed, so stop.
-        if (ev.code === POLICY_VIOLATION) return
+        if (ev.code === POLICY_VIOLATION) {
+          // The server ended this session's socket. That may mean access is
+          // gone, or only that this session was replaced (changing your own
+          // password signs the old cookie out and issues a new one). Reconnect
+          // only if the engagement still answers, a bounded number of times.
+          if (policyRetries >= MAX_POLICY_RETRIES) return
+          policyRetries += 1
+          engagements.get(engagementId).then(
+            () => {
+              if (!closed) reconnectRef.current = setTimeout(connect, reconnectDelay(0))
+            },
+            () => undefined,
+          )
+          return
+        }
         reconnectRef.current = setTimeout(connect, reconnectDelay(attempt))
         attempt += 1
       }
       ws.onmessage = (event) => {
-        let msg: CoverageEvent
+        let msg: unknown
         try {
-          msg = JSON.parse(event.data) as CoverageEvent
+          msg = JSON.parse(event.data)
         } catch {
           return
         }
+        if (!isObject(msg) || typeof msg.event !== 'string') return
         switch (msg.event) {
           case 'coverage_item.created':
           case 'coverage_item.updated':
@@ -92,12 +125,14 @@ export function useCoverageSocket(
           case 'coverage.bootstrapped':
             invalidateCoverage()
             break
-          case 'chain.unlocked':
+          case 'chain.unlocked': {
             // Chain suggestions are derived client-side from the chain graph and
             // the coverage items (which coverage_item.updated already refreshes),
             // and pwning creates no rows — so this event is a banner only.
-            setChainEvents((prev) => [msg.data, ...prev].slice(0, 5))
+            const data = chainData(msg.data)
+            if (data) setChainEvents((prev) => [data, ...prev].slice(0, 5))
             break
+          }
           case 'connected':
             break
         }

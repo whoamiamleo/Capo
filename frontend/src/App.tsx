@@ -15,6 +15,7 @@ import { CoverageBoardPage } from './pages/CoverageBoardPage'
 import { UsersPage } from './pages/UsersPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { AuditLogPage } from './pages/AuditLogPage'
+import { ErrorBoundary } from './components/ErrorBoundary'
 
 /** Route table — exported separately so tests can mount it in a MemoryRouter. */
 export function AppRoutes() {
@@ -52,7 +53,9 @@ export function App() {
       {/* v6's v7_startTransition / v7_relativeSplatPath opt-ins are the
           built-in behaviour on react-router v7, so the flags are gone. */}
       <BrowserRouter>
-        <AppRoutes />
+        <ErrorBoundary>
+          <AppRoutes />
+        </ErrorBoundary>
       </BrowserRouter>
     </QueryClientProvider>
   )

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useAuditLog } from '../hooks/data'
 import { ErrorBanner, Spinner } from '../components/ui'
 
@@ -94,7 +94,11 @@ function DetailCell({ detail }: { detail: Record<string, unknown> | null }) {
 export function AuditLogPage() {
   const [eventType, setEventType] = useState('')
   const auditQ = useAuditLog({ event_type: eventType || undefined })
-  const rows = auditQ.data ?? []
+  // Pages can overlap if records arrive while paging, so each id is shown once.
+  const rows = useMemo(() => {
+    const seen = new Set<string>()
+    return (auditQ.data?.pages ?? []).flat().filter((r) => !seen.has(r.id) && !!seen.add(r.id))
+  }, [auditQ.data])
 
   const who = (email: string | null, name: string | null) =>
     email || name ? `${name ?? '—'} (${email ?? '—'})` : null
@@ -182,6 +186,16 @@ export function AuditLogPage() {
               </tbody>
             </table>
           </div>
+        )}
+        {auditQ.hasNextPage && (
+          <button
+            type="button"
+            style={{ marginTop: 12 }}
+            onClick={() => auditQ.fetchNextPage()}
+            disabled={auditQ.isFetchingNextPage}
+          >
+            {auditQ.isFetchingNextPage ? 'Loading…' : 'Load older records'}
+          </button>
         )}
       </section>
     </div>

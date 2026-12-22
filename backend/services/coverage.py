@@ -162,9 +162,12 @@ async def list_coverage_items(
         query = query.where(CoverageItem.assigned_to == assigned_to)
     if status_filter is not None:
         query = query.where(CoverageItem.status == status_filter)
-    # id breaks ties (a bootstrap stamps many rows at once), so the order is
-    # total and paging never repeats or skips a row.
-    query = query.order_by(CoverageItem.timestamp.desc(), CoverageItem.id).offset(skip).limit(limit)
+    # Ordered by creation, which never changes, with id breaking ties (a
+    # bootstrap creates many rows at once). The order is total and stable, so a
+    # card edited while the board is read page by page stays where it was, and
+    # paging never repeats or skips a row. (The activity timestamp changes on
+    # every edit, so it would move cards between pages mid-read.)
+    query = query.order_by(CoverageItem.created_at, CoverageItem.id).offset(skip).limit(limit)
     result = await db.execute(query)
     return list(result.scalars().all())
 

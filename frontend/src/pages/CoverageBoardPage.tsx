@@ -25,8 +25,24 @@ import { MembersPanel } from '../components/MembersPanel'
 import { SummaryPanel } from '../components/SummaryPanel'
 import { ErrorBanner, Spinner } from '../components/ui'
 
+// Engagement ids are UUIDs. Anything else in the address is not one, so it is
+// answered here without sending it to the API.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export function CoverageBoardPage() {
   const { id = '' } = useParams()
+  if (!UUID_RE.test(id)) {
+    return (
+      <div className="stack">
+        <p role="alert">There is no engagement at this address.</p>
+        <Link to="/engagements">← Back to engagements</Link>
+      </div>
+    )
+  }
+  return <CoverageBoard id={id} />
+}
+
+function CoverageBoard({ id }: { id: string }) {
   const me = useMe()
   const engagement = useEngagement(id)
   const items = useCoverageItems(id)

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import {
   audit,
@@ -108,10 +108,17 @@ export function useSetUserRole() {
 }
 
 // --- Security audit log (root-only, read-only) -----------------------------
+export const AUDIT_PAGE_SIZE = 200
+
+/** The audit log, newest first, one page at a time ("Load older records"). */
 export function useAuditLog(filters: AuditQuery) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: queryKeys.audit(filters as Record<string, string | undefined>),
-    queryFn: () => audit.list(filters),
+    queryFn: ({ pageParam }) =>
+      audit.list({ ...filters, skip: String(pageParam), limit: String(AUDIT_PAGE_SIZE) }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) =>
+      last.length < AUDIT_PAGE_SIZE ? undefined : pages.length * AUDIT_PAGE_SIZE,
   })
 }
 
