@@ -21,6 +21,8 @@ def _reject_common_password(value: str) -> str:
     # Local import avoids pulling the services layer at schema import time.
     from services.password_policy import is_common_password
 
+    if not value.strip() or len(set(value)) == 1:
+        raise ValueError("password cannot be blank or one repeated character")
     if is_common_password(value):
         raise ValueError("password is too common — choose a stronger one")
     return value
@@ -87,6 +89,10 @@ class VerifyEmailRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     token: str = Field(..., min_length=1, max_length=512)
+    # The password chosen at registration. A link alone proves only that someone
+    # can read the inbox; requiring the password too means an attacker who
+    # registers someone else's address cannot have the owner activate it.
+    password: str = Field(..., min_length=1, max_length=128)
 
 
 class PasswordResetRequest(BaseModel):

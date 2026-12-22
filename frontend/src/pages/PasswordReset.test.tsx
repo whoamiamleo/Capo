@@ -1,7 +1,9 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
+import { Route, Routes, useLocation } from 'react-router-dom'
 import { AppRoutes } from '../App'
+import { ResetPasswordPage } from './ResetPasswordPage'
 import { installFetchMock } from '../test/mockFetch'
 import { fixtures, renderWithProviders } from '../test/utils'
 
@@ -94,6 +96,22 @@ describe('Reset password — using the emailed link', () => {
     })
     expect(await screen.findByText(/Password updated/i)).toBeInTheDocument()
     expect(screen.getByText(/every existing session has been signed out/i)).toBeInTheDocument()
+  })
+
+  it('takes the token out of the address bar', async () => {
+    installFetchMock([anon, ok])
+    function Where() {
+      const loc = useLocation()
+      return <div data-testid="where">{loc.pathname + loc.search}</div>
+    }
+    renderWithProviders(
+      <Routes>
+        <Route path="/reset-password" element={<><ResetPasswordPage /><Where /></>} />
+      </Routes>,
+      { route: '/reset-password?token=abc123' },
+    )
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/reset-password'))
+    expect(screen.getByLabelText('New password')).toBeInTheDocument()
   })
 
   it('states the password rule the server will enforce', async () => {

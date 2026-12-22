@@ -11,12 +11,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
 from database import get_db
-from dependencies import get_current_user
+from dependencies import authenticate_token, get_current_user
 from models.user import User
 from ratelimit import (
     auth_rate_limit,
     enforce_password_reset_limits,
     enforce_registration_limits,
+    ensure_login_allowed,
+    record_login_failure,
+    user_auth_rate_limit,
 )
 from schemas.auth import (
     ChangePasswordRequest,
@@ -34,6 +37,7 @@ from security import create_access_token
 from services import audit
 from services import auth as auth_service
 from services import password_reset as password_reset_service
+from services import sessions
 from services import verification as verification_service
 from services.registration import extract_registered_domain
 
@@ -158,23 +162,31 @@ async def register(
     return _REGISTER_GENERIC
 
 
-@router.post("/verify-email", response_model=MessageResponse)
+@router.post(
+    "/verify-email",
+    response_model=MessageResponse,
+    dependencies=[Depends(auth_rate_limit)],
+)
 async def verify_email(
     data: VerifyEmailRequest, request: Request, db: AsyncSession = Depends(get_db)
 ) -> MessageResponse:
-    """Consume a verification token and enable the account. Any invalid, expired,
-    or already-used token yields the same generic failure (non-enumerating)."""
-    user = await verification_service.verify_token(db, data.token)
+    """Consume a verification token and enable the account, on proof of the
+    password chosen at registration. An invalid, expired or used token and a
+    wrong password all yield the same generic failure (non-enumerating)."""
+    user = await verification_service.verify_token(db, data.token, data.password)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired verification link",
+            detail="Invalid or expired verification link, or the wrong password",
         )
+    actor_email = await audit.email_for(db, user.id)
+    actor_id, actor_name = user.id, user.name
+    await db.commit()  # the record below must describe a saved change
     await audit.record(
         event_type=AuditEventType.EMAIL_VERIFIED,
-        actor_id=user.id,
-        actor_email=await audit.email_for(db, user.id),
-        actor_name=user.name,
+        actor_id=actor_id,
+        actor_email=actor_email,
+        actor_name=actor_name,
         outcome=AuditOutcome.SUCCESS,
         source_ip=audit.client_ip(request),
     )
@@ -212,8 +224,10 @@ async def login(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> User:
+    await ensure_login_allowed(request, data.email)
     user = await auth_service.authenticate_local(db, data.email, data.password)
     if user is None:
+        record_login_failure(data.email)
         # Single generic error for both unknown email and wrong password. The
         # audit record captures the attempt (email + ip) even though the request
         # 401s — the audit write is an independent, committed transaction.
@@ -228,6 +242,7 @@ async def login(
             detail="Invalid email or password",
         )
     _set_session_cookie(response, create_access_token(user.id, user.token_version))
+    await db.commit()  # a rehashed password is saved before success is recorded
     await audit.record(
         event_type=AuditEventType.LOGIN_SUCCESS,
         actor_id=user.id,
@@ -243,16 +258,20 @@ async def login(
 async def logout(
     request: Request,
     response: Response,
-    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> MessageResponse:
+    # The cookie is cleared whatever state the session is in. A session already
+    # ended elsewhere (logout on another device, a password change, expiry) must
+    # still be able to sign this browser out, or the tab is stuck showing data.
     _clear_session_cookie(response)
+    user = await authenticate_token(db, request.cookies.get(settings.COOKIE_NAME))
+    if user is None:
+        return MessageResponse(detail="Logged out")
     # Bump the revocation counter so EVERY outstanding token for this user (this
     # device and any other) is rejected on its next request — logout = logged out
     # everywhere. Password reset and password change bump it too. Role changes
     # and deletion need no bump, because every request re-reads the user.
-    user.token_version += 1
-    await db.flush()
+    await sessions.revoke_sessions(db, user)
     await audit.record_for_user(
         db, event_type=AuditEventType.LOGOUT, actor=user, request=request,
         outcome=AuditOutcome.SUCCESS,
@@ -337,7 +356,11 @@ async def confirm_password_reset(
     return MessageResponse(detail="Password updated. Sign in with your new password.")
 
 
-@router.post("/change-password", response_model=MessageResponse)
+@router.post(
+    "/change-password",
+    response_model=MessageResponse,
+    dependencies=[Depends(auth_rate_limit)],
+)
 async def change_password(
     data: ChangePasswordRequest,
     request: Request,
@@ -351,6 +374,7 @@ async def change_password(
     Succeeds → every session minted before now is revoked, and the caller (who just
     proved they know the password) gets a fresh cookie. Net effect: other sessions
     are evicted, this one continues."""
+    await user_auth_rate_limit(request, user.id)
     changed = await auth_service.change_password(
         db, user, data.current_password, data.new_password
     )

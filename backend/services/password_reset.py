@@ -24,8 +24,8 @@ from models.credential import Credential
 from models.enums import CredentialType
 from models.password_reset import PasswordResetToken
 from models.user import User
-from security import hash_password, hash_token, new_token
-from services import mailer
+from security import hash_password_async, hash_token, new_token
+from services import mailer, sessions
 
 
 async def issue_token(db: AsyncSession, user: User) -> str:
@@ -62,7 +62,9 @@ async def _local_credential(db: AsyncSession, user_id) -> Credential | None:
     ).scalar_one_or_none()
 
 
-async def _find_resettable_user(db: AsyncSession, email: str) -> User | None:
+async def _find_resettable_user(
+    db: AsyncSession, email: str
+) -> tuple[User, str] | tuple[None, None]:
     """The account a reset link may be issued for, or None.
 
     Unverified accounts are excluded on purpose. They cannot log in at all, so a
@@ -81,11 +83,11 @@ async def _find_resettable_user(db: AsyncSession, email: str) -> User | None:
         )
     ).scalar_one_or_none()
     if credential is None or credential.secret is None:
-        return None
+        return None, None
     user = await db.get(User, credential.user_id)
     if user is None or not user.is_verified:
-        return None
-    return user
+        return None, None
+    return user, credential.identifier
 
 
 async def request_reset(db: AsyncSession, email: str) -> bool:
@@ -94,12 +96,13 @@ async def request_reset(db: AsyncSession, email: str) -> bool:
     Returns whether an email was actually sent — for the (root-only) audit log
     ONLY. The HTTP endpoint responds identically either way, so no account state
     leaks to the caller."""
-    user = await _find_resettable_user(db, email)
+    user, identifier = await _find_resettable_user(db, email)
     if user is None:
         return False
     raw_token = await issue_token(db, user)
     await db.commit()
-    await mailer.send_password_reset_email(email, raw_token)
+    # To the stored address, not the string the caller typed.
+    await mailer.deliver(mailer.send_password_reset_email(identifier, raw_token))
     return True
 
 
@@ -115,9 +118,11 @@ async def reset_password(db: AsyncSession, raw_token: str, new_password: str) ->
         return None
     row = (
         await db.execute(
-            select(PasswordResetToken).where(
-                PasswordResetToken.token_hash == hash_token(raw_token)
-            )
+            select(PasswordResetToken)
+            .where(PasswordResetToken.token_hash == hash_token(raw_token))
+            # Row lock: two requests redeeming the same link serialize here, and
+            # the second finds the row already gone instead of also succeeding.
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if row is None:
@@ -143,10 +148,10 @@ async def reset_password(db: AsyncSession, raw_token: str, new_password: str) ->
         await db.commit()
         return None
 
-    credential.secret = hash_password(new_password)
-    # Revoke every session minted before this moment — including whoever prompted
-    # the reset by being somewhere they should not be.
-    user.token_version += 1
+    credential.secret = await hash_password_async(new_password)
     await db.delete(row)  # single-use
+    # Revoke every session minted before this moment, including whoever prompted
+    # the reset by being somewhere they should not be, and any other open link.
+    await sessions.password_changed(db, user)
     await db.flush()
     return user

@@ -102,7 +102,7 @@ async def test_verification_enables_login(client, reset_instance_config):
     await _register(client, email)
     token = _token_from_outbox(email)
 
-    v = await client.post(f"{API}/auth/verify-email", json={"token": token})
+    v = await client.post(f"{API}/auth/verify-email", json={"token": token, "password": PW})
     assert v.status_code == 200
 
     login = await client.post(f"{API}/auth/login", json={"email": email, "password": PW})
@@ -117,11 +117,11 @@ async def test_token_is_single_use(client, reset_instance_config):
     await _register(client, email)
     token = _token_from_outbox(email)
 
-    assert (await client.post(f"{API}/auth/verify-email", json={"token": token})).status_code == 200
+    assert (await client.post(f"{API}/auth/verify-email", json={"token": token, "password": PW})).status_code == 200
     # Replay of the consumed token → generic failure.
-    replay = await client.post(f"{API}/auth/verify-email", json={"token": token})
+    replay = await client.post(f"{API}/auth/verify-email", json={"token": token, "password": PW})
     assert replay.status_code == 400
-    assert replay.json()["detail"] == "Invalid or expired verification link"
+    assert replay.json()["detail"] == "Invalid or expired verification link, or the wrong password"
 
 
 async def test_expired_token_rejected(client, db_session, reset_instance_config):
@@ -140,7 +140,7 @@ async def test_expired_token_rejected(client, db_session, reset_instance_config)
     row.expires_at = datetime.now(timezone.utc) - timedelta(hours=1)
     await db_session.commit()
 
-    v = await client.post(f"{API}/auth/verify-email", json={"token": token})
+    v = await client.post(f"{API}/auth/verify-email", json={"token": token, "password": PW})
     assert v.status_code == 400
     # Account stays disabled; login still refused.
     assert (
@@ -185,17 +185,17 @@ async def test_resend_invalidates_prior_token_and_keeps_one_active(
 
     # The old link is dead; the new one works.
     assert (
-        await client.post(f"{API}/auth/verify-email", json={"token": first_token})
+        await client.post(f"{API}/auth/verify-email", json={"token": first_token, "password": PW})
     ).status_code == 400
     assert (
-        await client.post(f"{API}/auth/verify-email", json={"token": second_token})
+        await client.post(f"{API}/auth/verify-email", json={"token": second_token, "password": PW})
     ).status_code == 200
 
 
 async def test_random_token_generic_failure(client, reset_instance_config):
-    r = await client.post(f"{API}/auth/verify-email", json={"token": "not-a-real-token"})
+    r = await client.post(f"{API}/auth/verify-email", json={"token": "not-a-real-token", "password": PW})
     assert r.status_code == 400
-    assert r.json()["detail"] == "Invalid or expired verification link"
+    assert r.json()["detail"] == "Invalid or expired verification link, or the wrong password"
 
 
 # --- Resend is non-enumerating --------------------------------------------
@@ -232,7 +232,7 @@ async def test_verified_account_is_still_a_consultant(client, reset_instance_con
     mailer.dev_clear()
     email = _email()
     await _register(client, email)
-    await client.post(f"{API}/auth/verify-email", json={"token": _token_from_outbox(email)})
+    await client.post(f"{API}/auth/verify-email", json={"token": _token_from_outbox(email), "password": PW})
     await client.post(f"{API}/auth/login", json={"email": email, "password": PW})
     me = await client.get(f"{API}/auth/me")
     assert me.status_code == 200
@@ -293,21 +293,23 @@ async def test_resend_rate_limited_per_ip(monkeypatch, reset_rate_limiter, reset
 async def test_register_duplicate_creates_nothing_and_issues_no_token(
     client, db_session, reset_instance_config
 ):
-    """The duplicate path must have no side effect but the notice: no second
-    account, no second credential, and — importantly — no new verification token,
-    which would otherwise let a stranger mint a live link for someone else."""
+    """Registering a VERIFIED address again has no side effect but the notice: no
+    second account, no second credential, no verification token. Registering an
+    UNVERIFIED address again replaces its password and link instead; that path is
+    covered in test_auth_hardening."""
+    from helpers import set_verified
     from models.credential import Credential
     from models.user import User
 
     email = _email()
     await _register(client, email)
     uid = uuid.UUID(await user_id_for(email))
-    before_token = (
-        await db_session.execute(
-            select(EmailVerificationToken).where(EmailVerificationToken.user_id == uid)
+    await set_verified(str(uid))
+    tokens_before = await db_session.scalar(
+        select(func.count()).select_from(EmailVerificationToken).where(
+            EmailVerificationToken.user_id == uid
         )
-    ).scalar_one()
-    before_hash = before_token.token_hash
+    )
 
     users_before = await db_session.scalar(select(func.count()).select_from(User))
     creds_before = await db_session.scalar(select(func.count()).select_from(Credential))
@@ -319,13 +321,12 @@ async def test_register_duplicate_creates_nothing_and_issues_no_token(
     db_session.expire_all()
     assert await db_session.scalar(select(func.count()).select_from(User)) == users_before
     assert await db_session.scalar(select(func.count()).select_from(Credential)) == creds_before
-    # The owner's pending link is untouched — not replaced, not invalidated.
-    after = (
-        await db_session.execute(
-            select(EmailVerificationToken).where(EmailVerificationToken.user_id == uid)
+    tokens_after = await db_session.scalar(
+        select(func.count()).select_from(EmailVerificationToken).where(
+            EmailVerificationToken.user_id == uid
         )
-    ).scalar_one()
-    assert after.token_hash == before_hash
+    )
+    assert tokens_after == tokens_before
 
 
 async def test_register_duplicate_does_not_reveal_the_password_is_wrong(

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useConfirmPasswordReset } from '../hooks/auth'
 import { ErrorBanner } from '../components/ui'
@@ -14,8 +14,13 @@ import { PASSWORD_RULE } from '../lib/password'
  * only tells the user what the server will enforce.
  */
 export function ResetPasswordPage() {
-  const [params] = useSearchParams()
-  const token = params.get('token') ?? ''
+  const [params, setParams] = useSearchParams()
+  // Read the token once, then take it out of the address bar so a working reset
+  // link does not sit in browser history.
+  const [token] = useState(() => params.get('token') ?? '')
+  useEffect(() => {
+    if (params.has('token')) setParams({}, { replace: true })
+  }, [params, setParams])
   const confirm = useConfirmPasswordReset()
 
   const [password, setPassword] = useState('')

@@ -155,7 +155,7 @@ async def test_verify_link_verifies_the_account(client, capsys, db_session):
     token = _link_from(capsys).split("token=", 1)[1]
 
     assert (
-        await client.post(f"{API}/auth/verify-email", json={"token": token})
+        await client.post(f"{API}/auth/verify-email", json={"token": token, "password": PW})
     ).status_code == 200
     db_session.expire_all()
     assert (await db_session.get(User, user_id)).is_verified is True

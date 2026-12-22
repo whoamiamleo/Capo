@@ -53,6 +53,7 @@ from models.enums import CredentialType, UserRole
 from models.user import User
 from schemas.auth import validate_new_password
 from security import hash_password
+from services import sessions
 from services.auth import _normalise_identifier
 
 
@@ -102,6 +103,9 @@ async def create_root(
             )
         else:
             root_cred.secret = hash_password(password)
+        # Recovery after a compromise is the reason this path exists, so it ends
+        # every root session and any reset link the way a password reset does.
+        await sessions.password_changed(db, existing_root)
         await db.flush()
         return existing_root, False
 
@@ -123,6 +127,8 @@ async def create_root(
         # immediately usable — no email-verification round-trip.
         user.is_verified = True
         credential.secret = hash_password(password)
+        # Sessions and links from before the promotion belong to the old password.
+        await sessions.password_changed(db, user)
     else:
         user = User(
             name=identifier.split("@", 1)[0] or "root",
@@ -319,8 +325,9 @@ async def _set_password_command(email: str, inline: str | None) -> None:
         if credential is None:  # pragma: no cover - defensive
             raise ValueError(f"{identifier} has no local password to set")
         credential.secret = hash_password(password)
-        # Same as a reset: whoever was signed in is signed out.
-        user.token_version += 1
+        # Same as a reset: whoever was signed in is signed out, and any reset
+        # link still in an inbox stops working.
+        await sessions.password_changed(db, user)
         await db.commit()
         user_id, user_name = user.id, user.name
 

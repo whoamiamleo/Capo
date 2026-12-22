@@ -117,7 +117,7 @@ class Settings(BaseSettings):
     # team size on a shared board, so reads must not share the write budget and
     # 429 the UI into a frozen/stale state. 2000/min per-IP covers ~15-25 active
     # users behind one office/VPN/NAT egress while still bounding runaway/DoS.
-    # (Per-user read keying is a tracked backlog item; writes/auth stay strict.)
+    # Authenticated reads are keyed per user; unauthenticated reads per IP.
     RATE_LIMIT_READ_MAX: int = 2000
     # Stricter limit for auth endpoints (login/register brute-force targets).
     RATE_LIMIT_AUTH_MAX: int = 10
@@ -126,6 +126,11 @@ class Settings(BaseSettings):
     # per-IP AND per-email, to blunt mass-registration and allowlist probing.
     RATE_LIMIT_REGISTER_MAX: int = 5
     RATE_LIMIT_REGISTER_WINDOW_SECONDS: int = 3600
+    # Failed sign-ins per ACCOUNT, whatever IP they come from, so spreading a
+    # password-guessing run over many addresses does not multiply its budget.
+    # Only failures count, so a user signing in normally is never limited.
+    RATE_LIMIT_LOGIN_FAILURES_MAX: int = 10
+    RATE_LIMIT_LOGIN_FAILURES_WINDOW_SECONDS: int = 900
 
     # --- Limits / hardening ------------------------------------------------
     # Reject request bodies larger than this (bytes) to bound memory use.

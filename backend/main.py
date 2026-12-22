@@ -49,6 +49,9 @@ async def lifespan(app: FastAPI):
     async with engine.connect() as conn:
         await conn.execute(text("SELECT 1"))
     yield
+    from services import mailer
+
+    await mailer.drain()
     await engine.dispose()
 
 

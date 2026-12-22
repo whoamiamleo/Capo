@@ -79,6 +79,11 @@ async def test_register_duplicate_is_indistinguishable_from_a_new_account(client
     body = {"name": "x", "email": taken, "password": PW}
     first = await client.post(f"{API}/auth/register", json=body)
     assert first.status_code == 201
+    # A VERIFIED account is the one an attacker would want to confirm exists. (An
+    # unverified one is treated as unclaimed; see test_auth_hardening.)
+    from helpers import set_verified, user_id_for
+
+    await set_verified(await user_id_for(taken))
 
     mailer.dev_clear()
     dup = await client.post(f"{API}/auth/register", json=body)

@@ -7,15 +7,17 @@ test and reuse. Argon2's default ``PasswordHasher`` uses the argon2id variant.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
 import uuid
+import weakref
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 import jwt
 from argon2 import PasswordHasher
-from argon2.exceptions import Argon2Error, VerifyMismatchError
+from argon2.exceptions import Argon2Error, InvalidHashError, VerifyMismatchError
 
 from config import settings
 
@@ -44,7 +46,7 @@ def verify_password(stored_hash: str, plaintext: str) -> bool:
     """Constant-time-ish verification; returns False on any mismatch/garbage."""
     try:
         return _password_hasher.verify(stored_hash, plaintext)
-    except (VerifyMismatchError, Argon2Error):
+    except (VerifyMismatchError, Argon2Error, InvalidHashError):
         return False
 
 
@@ -52,8 +54,43 @@ def needs_rehash(stored_hash: str) -> bool:
     """True if the hash should be upgraded (parameters changed)."""
     try:
         return _password_hasher.check_needs_rehash(stored_hash)
-    except Argon2Error:
+    except (Argon2Error, InvalidHashError):
         return False
+
+
+# Argon2 is CPU and memory heavy by design (tens of milliseconds, 64 MiB each).
+# Run on the event loop it stalls every request and WebSocket in the process, so
+# request paths use these wrappers, which hash in a worker thread. The semaphore
+# bounds how many hashes run at once, and so the memory they take.
+# One semaphore per event loop, since an asyncio primitive belongs to the loop
+# it first waits on.
+_HASH_CONCURRENCY = 4
+_hash_slots: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _slots() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    slots = _hash_slots.get(loop)
+    if slots is None:
+        slots = _hash_slots[loop] = asyncio.Semaphore(_HASH_CONCURRENCY)
+    return slots
+
+
+async def hash_password_async(plaintext: str) -> str:
+    async with _slots():
+        return await asyncio.to_thread(hash_password, plaintext)
+
+
+async def verify_password_async(stored_hash: str, plaintext: str) -> bool:
+    async with _slots():
+        return await asyncio.to_thread(verify_password, stored_hash, plaintext)
+
+
+async def dummy_verify_async(plaintext: str) -> None:
+    async with _slots():
+        await asyncio.to_thread(dummy_verify, plaintext)
 
 
 # --- Emailed one-time tokens -----------------------------------------------

@@ -14,7 +14,11 @@ Credentials are modelled separately from `User` (the `credentials` table, keyed 
 remodelling identity. Only local auth is implemented today.
 
 New accounts are created **unverified** and must complete **email verification**
-before they can log in. Password reset and change follow the same token machinery
+before they can log in. Verifying takes the emailed link AND the password chosen at
+registration, so someone who registers another person's address cannot have the
+owner activate the squatter's password by clicking the link. Registering again for an
+address that is still unverified replaces its name, password and link, so whoever
+controls the inbox wins. Password reset and change follow the same token machinery
 (see below).
 
 ## Sessions and tokens
@@ -29,15 +33,21 @@ effect immediately. The token's `ver` is checked against the user's current
 `token_version`, so an invalidated token is rejected. Expiry is enforced on every
 request.
 
-**Token revocation.** Logout, password reset, and password change all increment
-`token_version`. Every outstanding token for that user is then rejected on its next
+**Token revocation.** Logout, password reset, password change, and the host
+commands `set-password` and `create-root` all increment `token_version`, in SQL so
+concurrent bumps cannot collapse into one. Every outstanding token for that user is then rejected on its next
 request (this device and any other), not just the current cookie.
 `ACCESS_TOKEN_EXPIRE_MINUTES` (default 60) still bounds the lifetime of a token whose
 user never logs out.
 
 **Emailed tokens** (verification, password reset) are high-entropy, stored only as a
 SHA-256 hash, single-use, and expiring. Verification links last 24 hours, reset links
-1 hour. Issuing a new one replaces any previous link for that user.
+1 hour. Issuing a new one replaces any previous link for that user. A link is
+consumed under a row lock, so two concurrent uses cannot both succeed, and every
+password change (by any route) deletes outstanding reset links.
+
+**Password hashing** (argon2id) runs in worker threads, at most four at a time, so
+it never stalls the event loop that serves every other request and live update.
 
 ## Authorization
 
@@ -130,12 +140,16 @@ Separate in-memory sliding-window buckets:
 - **Reads** more generously (2000/min), keyed **per-user** for authenticated requests
   with a per-IP fallback, so a team behind one office, VPN, or NAT egress IP does not
   share a read budget.
-- **Auth** endpoints stricter (10/min per IP).
+- **Auth** endpoints stricter (10/min per IP). Change-password is also limited per
+  account.
+- **Failed sign-ins per account** (10 per 15 minutes, from any IP), so spreading a
+  guessing run over many addresses does not multiply its budget. Only failures count.
 - **Registration front door** (register and resend) tighter still (5/hour per IP AND
   per email).
 
 The read-bucket token decode is for bucket selection only and never affects
-authentication. A forged or invalid token cleanly falls back to per-IP.
+authentication. A forged or invalid token cleanly falls back to per-IP. IPv6 clients
+are keyed by their /64, since one host is routinely handed a whole /64.
 
 Limiter memory is bounded. Some keys are attacker-chosen (the per-email buckets), so
 idle keys are swept every minute once their newest hit leaves the window.
@@ -244,7 +258,8 @@ acceptable.
 
 ### Registration timing residual
 
-**Posture.** Registration is non-enumerating in content and status. A new address and
+**Posture.** Mail is sent after the response, so an SMTP round trip never shows up in
+the timing of registration, resend, or reset. Registration is non-enumerating in content and status. A new address and
 an already-registered one return the same generic body and the same `201`, and the
 owner (not the caller) is notified of a duplicate. A measurable timing difference
 remains, roughly 69 ms for a new address versus 51 ms for one already taken, because

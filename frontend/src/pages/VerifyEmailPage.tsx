@@ -1,60 +1,56 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import { auth } from '../api/endpoints'
 import { useResendVerification } from '../hooks/auth'
 import { Spinner } from '../components/ui'
 
-type VerifyState = 'verifying' | 'success' | 'dead' | 'error'
+type VerifyState = 'form' | 'verifying' | 'success' | 'rejected' | 'error'
 
 /**
- * Public landing page for the emailed verification link (/verify?token=…).
+ * Landing page for the emailed verification link (/verify?token=…).
  *
- * Verification is driven by the component's OWN state (not a react-query mutation)
- * on purpose: under React StrictMode the app is mounted, unmounted, and remounted,
- * which tears down and recreates a mutation observer — orphaning an in-flight
- * request so the response lands on the discarded observer while the live one stays
- * "pending" forever (the real cause of the infinite "Verifying…" on a live 4xx).
- * A plain useState machine lives in the fiber and survives that remount, so the
- * request's result always resolves the UI. Outcomes:
+ * Verifying asks for the password chosen at registration, and the server checks
+ * it. A link alone only proves someone can read the inbox, so without the
+ * password an attacker could register the owner's address with a password of
+ * their own and wait for the owner to click. Nothing is sent on page load: the
+ * request happens when the form is submitted.
+ *
+ * The token is read once and then removed from the address bar, so it does not
+ * linger in browser history. Outcomes:
  *   - success (2xx)                     → verified, link to sign in
- *   - dead link (4xx)                   → generic "invalid or already used" (non-
- *                                         enumerating) + a resend path for a new link
- *   - transient (5xx, network, timeout) → generic error + a Retry button; we do NOT
- *                                         claim the link is invalid here
- * The spinner shows only while a single attempt is in flight, so it always settles.
+ *   - rejected (4xx)                    → generic "invalid, expired or wrong
+ *                                         password" (non-enumerating); the form
+ *                                         stays, plus a resend path for a new link
+ *   - transient (5xx, network, timeout) → generic error; the form stays to retry
  */
 export function VerifyEmailPage() {
-  const [params] = useSearchParams()
-  const token = params.get('token') ?? ''
+  const [params, setParams] = useSearchParams()
+  const [token] = useState(() => params.get('token') ?? '')
   const resend = useResendVerification()
+  const [password, setPassword] = useState('')
   const [email, setEmail] = useState('')
-  const [state, setState] = useState<VerifyState>('verifying')
-  // Fire once per token; survives StrictMode's double-invoke and re-renders.
-  const startedFor = useRef<string | null>(null)
+  const [state, setState] = useState<VerifyState>('form')
 
-  const runVerify = useCallback(async (t: string) => {
+  useEffect(() => {
+    if (params.has('token')) setParams({}, { replace: true })
+  }, [params, setParams])
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!password) return
     setState('verifying')
     try {
-      await auth.verifyEmail(t)
+      await auth.verifyEmail(token, password)
       setState('success')
     } catch (err) {
-      // A 4xx means the link is dead/used (nothing to retry). Anything else —
-      // 5xx, a rejected fetch (offline/DNS/reset), a timeout — is transient.
       if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
-        setState('dead')
+        setState('rejected')
       } else {
         setState('error')
       }
     }
-  }, [])
-
-  useEffect(() => {
-    if (!token) return
-    if (startedFor.current === token) return
-    startedFor.current = token
-    void runVerify(token)
-  }, [token, runVerify])
+  }
 
   const submitResend = (e: React.FormEvent) => {
     e.preventDefault()
@@ -62,47 +58,75 @@ export function VerifyEmailPage() {
     if (addr) resend.mutate(addr)
   }
 
-  return (
-    <div className="center-card">
-      <h1 style={{ marginTop: 0 }}>Verify email</h1>
-
-      {!token ? (
+  if (!token) {
+    return (
+      <div className="center-card">
+        <h1 style={{ marginTop: 0 }}>Verify email</h1>
         <div className="stack">
           <p className="error">This verification link is missing its token.</p>
           <p className="muted">
             <Link to="/login">Go to sign in</Link>
           </p>
         </div>
-      ) : state === 'verifying' ? (
-        <Spinner label="Verifying…" />
-      ) : state === 'success' ? (
+      </div>
+    )
+  }
+
+  if (state === 'success') {
+    return (
+      <div className="center-card">
+        <h1 style={{ marginTop: 0 }}>Verify email</h1>
         <div className="stack">
           <p>Your email is verified. You can now sign in.</p>
           <Link className="primary" to="/login" role="button">
             Go to sign in
           </Link>
         </div>
-      ) : state === 'error' ? (
-        // Transient / unexpected — do NOT claim the link is invalid; offer a retry.
-        <div className="stack">
+      </div>
+    )
+  }
+
+  return (
+    <div className="center-card">
+      <h1 style={{ marginTop: 0 }}>Verify email</h1>
+      <div className="stack">
+        {state === 'rejected' && (
           <p className="error" role="alert">
-            We couldn’t verify your email right now.
+            This link is invalid or has expired, or the password is not the one chosen
+            when the account was registered.
           </p>
-          <p className="muted">This looks like a temporary problem — please try again.</p>
-          <button className="primary" onClick={() => runVerify(token)}>
-            Retry
+        )}
+        {state === 'error' && (
+          <p className="error" role="alert">
+            We couldn’t verify your email right now. This looks like a temporary
+            problem, so please try again.
+          </p>
+        )}
+        <form className="stack" onSubmit={submit}>
+          <p className="muted">
+            Enter the password you chose when you registered to activate your account.
+            If you did not register, ignore this page.
+          </p>
+          <label htmlFor="verify-password">Password</label>
+          <input
+            id="verify-password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+          <button className="primary" type="submit" disabled={state === 'verifying' || !password}>
+            {state === 'verifying' ? 'Verifying…' : 'Verify email'}
           </button>
-        </div>
-      ) : (
-        // Dead link (4xx invalid / expired / already used) — generic + resend path.
-        <div className="stack">
-          <p className="error" role="alert">
-            This verification link is invalid or has already been used.
-          </p>
-          {resend.isSuccess ? (
+          {state === 'verifying' && <Spinner label="Verifying…" />}
+        </form>
+
+        {state === 'rejected' &&
+          (resend.isSuccess ? (
             <p className="muted">
-              If an unverified account exists for that address, a new verification
-              email has been sent.
+              If an unverified account exists for that address, a new verification email
+              has been sent.
             </p>
           ) : (
             <form className="stack" onSubmit={submitResend}>
@@ -123,12 +147,11 @@ export function VerifyEmailPage() {
                 {resend.isPending ? 'Sending…' : 'Resend verification'}
               </button>
             </form>
-          )}
-          <p className="muted">
-            <Link to="/login">Sign in</Link> if your account is already verified.
-          </p>
-        </div>
-      )}
+          ))}
+        <p className="muted">
+          <Link to="/login">Sign in</Link> if your account is already verified.
+        </p>
+      </div>
     </div>
   )
 }

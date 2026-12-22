@@ -87,7 +87,7 @@ async def test_web_registration_sends_verification_link_with_configured_base(
     # ...and the token resolves: the account verifies and can then log in.
     token = link.split("token=", 1)[1]
     assert (
-        await client.post(f"{API}/auth/verify-email", json={"token": token})
+        await client.post(f"{API}/auth/verify-email", json={"token": token, "password": PW})
     ).status_code == 200
     assert (
         await client.post(f"{API}/auth/login", json={"email": email, "password": PW})
@@ -141,7 +141,7 @@ async def test_cli_verify_link_uses_configured_base(client, capsys, public_base)
 
     token = link.split("token=", 1)[1]
     assert (
-        await client.post(f"{API}/auth/verify-email", json={"token": token})
+        await client.post(f"{API}/auth/verify-email", json={"token": token, "password": PW})
     ).status_code == 200
 
 

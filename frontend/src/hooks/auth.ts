@@ -25,7 +25,12 @@ export function useLogin() {
   return useMutation({
     mutationFn: (input: { email: string; password: string }) =>
       auth.login(input.email, input.password),
-    onSuccess: (user) => qc.setQueryData(queryKeys.me, user),
+    // Start from an empty cache: whatever an earlier user of this tab left behind
+    // (engagements, notes, member emails) must not show for the next one.
+    onSuccess: (user) => {
+      qc.clear()
+      qc.setQueryData(queryKeys.me, user)
+    },
   })
 }
 
@@ -69,9 +74,11 @@ export function useLogout() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: auth.logout,
-    onSuccess: () => {
-      qc.setQueryData(queryKeys.me, null)
+    // Settled, not success: a session already ended elsewhere must still leave
+    // this tab signed out with nothing cached.
+    onSettled: () => {
       qc.clear()
+      qc.setQueryData(queryKeys.me, null)
     },
   })
 }

@@ -52,7 +52,7 @@ export function AppLayout({ user, children }: { user: User; children: ReactNode 
           <ThemeToggle />
           <button
             onClick={() =>
-              logout.mutate(undefined, { onSuccess: () => navigate('/login') })
+              logout.mutate(undefined, { onSettled: () => navigate('/login') })
             }
             disabled={logout.isPending}
           >

@@ -11,6 +11,7 @@ Two enforcement points:
 
 from __future__ import annotations
 
+import ipaddress
 import time
 from collections import defaultdict, deque
 
@@ -62,14 +63,46 @@ class SlidingWindowRateLimiter:
             self._hits.pop(key, None)
         return None
 
+    def retry_after(self, key: str, max_hits: int, window_seconds: float) -> float | None:
+        """Like ``check`` but records nothing: seconds until retry if the key is
+        already at its limit, else None."""
+        hits = self._hits.get(key)
+        if not hits:
+            return None
+        now = time.monotonic()
+        while hits and hits[0] <= now - window_seconds:
+            hits.popleft()
+        if len(hits) >= max_hits:
+            return max(window_seconds - (now - hits[0]), 0.0)
+        return None
+
 
 limiter = SlidingWindowRateLimiter()
+
+
+def ip_key(host: str) -> str:
+    """The rate-limit identity of a client address.
+
+    IPv6 is keyed by its /64, because a single host is routinely handed a whole
+    /64 and could otherwise rotate through endless fresh budgets. An IPv4-mapped
+    IPv6 address is keyed as the IPv4 address it carries.
+    """
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.IPv6Network(f"{addr}/64", strict=False))
+    return str(addr)
 
 
 def _client_key(request_or_scope) -> str:
     client = getattr(request_or_scope, "client", None)
     if client:
-        return client[0] if isinstance(client, tuple) else getattr(client, "host", "?")
+        host = client[0] if isinstance(client, tuple) else getattr(client, "host", "?")
+        return ip_key(host)
     return "unknown"
 
 
@@ -101,6 +134,58 @@ async def auth_rate_limit(request: Request) -> None:
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many authentication attempts; slow down.",
             headers={"Retry-After": str(int(retry) + 1)},
+        )
+
+
+async def user_auth_rate_limit(request: Request, user_id) -> None:
+    """The auth limit keyed by account rather than IP, for signed-in actions that
+    verify a password (change-password), so one session cannot grind through
+    password guesses from many addresses."""
+    if not settings.RATE_LIMIT_ENABLED:
+        return
+    retry = limiter.check(
+        f"auth-user:{user_id}",
+        settings.RATE_LIMIT_AUTH_MAX,
+        settings.RATE_LIMIT_AUTH_WINDOW_SECONDS,
+    )
+    if retry is not None:
+        await _audit_rate_limit(request, "auth-user")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many authentication attempts; slow down.",
+            headers={"Retry-After": str(int(retry) + 1)},
+        )
+
+
+def _login_key(email: str) -> str:
+    return f"login-failures:{email.strip().lower()}"
+
+
+async def ensure_login_allowed(request: Request, email: str) -> None:
+    """Refuse a sign-in for an account that has run out of failed attempts, from
+    any IP. Checked before the password is, so a blocked account costs no hash."""
+    if not settings.RATE_LIMIT_ENABLED:
+        return
+    retry = limiter.retry_after(
+        _login_key(email),
+        settings.RATE_LIMIT_LOGIN_FAILURES_MAX,
+        settings.RATE_LIMIT_LOGIN_FAILURES_WINDOW_SECONDS,
+    )
+    if retry is not None:
+        await _audit_rate_limit(request, "login-account", email.strip().lower())
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed sign-ins for this account; try again later.",
+            headers={"Retry-After": str(int(retry) + 1)},
+        )
+
+
+def record_login_failure(email: str) -> None:
+    if settings.RATE_LIMIT_ENABLED:
+        limiter.check(
+            _login_key(email),
+            settings.RATE_LIMIT_LOGIN_FAILURES_MAX,
+            settings.RATE_LIMIT_LOGIN_FAILURES_WINDOW_SECONDS,
         )
 
 
@@ -207,7 +292,7 @@ class RateLimitMiddleware:
             return
 
         client = scope.get("client")
-        host = client[0] if client else "unknown"
+        host = ip_key(client[0]) if client else "unknown"
         # Reads and writes use separate buckets so a burst of safe GET refetches
         # (the live board reconciling after a Pwn) can't exhaust the write budget
         # and 429 the UI. Writes keep the strict general limit, keyed per-IP. Reads

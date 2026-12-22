@@ -57,8 +57,8 @@ export const auth = {
   // the address was free or already registered, so there is nothing here to read.
   register: (input: { name: string; email: string; password: string }) =>
     api.post<{ detail: string }>('/auth/register', input),
-  verifyEmail: (token: string) =>
-    api.post<{ detail: string }>('/auth/verify-email', { token }),
+  verifyEmail: (token: string, password: string) =>
+    api.post<{ detail: string }>('/auth/verify-email', { token, password }),
   resendVerification: (email: string) =>
     api.post<{ detail: string }>('/auth/resend-verification', { email }),
   // Logged-out recovery. The request response is deliberately identical whether or

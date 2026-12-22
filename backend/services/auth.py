@@ -18,8 +18,13 @@ from models.credential import Credential
 from models.enums import CredentialType, UserRole
 from models.user import User
 from schemas.auth import RegisterRequest
-from security import dummy_verify, hash_password, needs_rehash, verify_password
-from services import instance_config, mailer, verification
+from security import (
+    dummy_verify_async,
+    hash_password_async,
+    needs_rehash,
+    verify_password_async,
+)
+from services import instance_config, mailer, sessions, verification
 from services.registration import is_domain_allowed, is_email_allowed
 
 _NOT_ALLOWLISTED = HTTPException(
@@ -40,9 +45,14 @@ async def register_local_user(db: AsyncSession, data: RegisterRequest) -> User |
     """Create a DISABLED (unverified) consultant + LOCAL credential and email a
     verification link. Enforces the registration domain allowlist server-side.
 
-    Returns the new User, or **None if the address already has an account** — in
-    which case nothing is created, no token is issued, and the EXISTING account is
-    emailed a notice that someone tried to register with it.
+    Returns the new User, or **None if the address already has a VERIFIED
+    account**, in which case nothing changes and that account is emailed a notice
+    that someone tried to register with it.
+
+    An address that is registered but NOT verified is treated as unclaimed: this
+    registration replaces its name and password and issues a fresh link, which
+    kills the earlier one. Whoever controls the inbox therefore wins, and someone
+    who registered another person's address first cannot keep it.
 
     That is the whole non-enumeration property, and it lives here rather than in
     the router because the caller must not be able to tell the two apart: both
@@ -88,18 +98,28 @@ async def register_local_user(db: AsyncSession, data: RegisterRequest) -> User |
     # response (pad every registration to a constant), which is a latency trade
     # nobody has asked for yet — the exploit is bounded by the per-IP AND per-email
     # limits either way, which cap probing at 5/hour whichever signal is read.
-    secret = hash_password(data.password)
+    secret = await hash_password_async(data.password)
 
     existing = (
         await db.execute(
-            select(Credential).where(
+            select(Credential)
+            .where(
                 Credential.type == CredentialType.LOCAL,
                 func.lower(Credential.identifier) == identifier,
             )
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if existing is not None:
-        await mailer.send_registration_attempt_email(identifier)
+        owner = await db.get(User, existing.user_id)
+        if owner is not None and not owner.is_verified:
+            existing.secret = secret
+            owner.name = data.name
+            raw_token = await verification.issue_token(db, owner)
+            await db.commit()
+            await mailer.deliver(mailer.send_verification_email(identifier, raw_token))
+            return None
+        await mailer.deliver(mailer.send_registration_attempt_email(identifier))
         return None
 
     # Registration ALWAYS mints a consultant. The role is never taken from the
@@ -125,14 +145,14 @@ async def register_local_user(db: AsyncSession, data: RegisterRequest) -> User |
         # above and this insert. Same truth, same outcome: the address is taken,
         # and the caller must not learn it from a 409 the fast one never saw.
         await db.rollback()
-        await mailer.send_registration_attempt_email(identifier)
+        await mailer.deliver(mailer.send_registration_attempt_email(identifier))
         return None
 
     # Issue the verification token and commit BEFORE sending, so the emailed link
     # can never reference a token that failed to persist.
     raw_token = await verification.issue_token(db, user)
     await db.commit()
-    await mailer.send_verification_email(identifier, raw_token)
+    await mailer.deliver(mailer.send_verification_email(identifier, raw_token))
 
     await db.refresh(user)
     return user
@@ -159,10 +179,10 @@ async def authenticate_local(
 
     if credential is None or credential.secret is None:
         # Spend comparable time to a real verification to blunt user enumeration.
-        dummy_verify(password)
+        await dummy_verify_async(password)
         return None
 
-    if not verify_password(credential.secret, password):
+    if not await verify_password_async(credential.secret, password):
         return None
 
     # Unverified accounts cannot log in. This is returned as the SAME generic
@@ -173,7 +193,7 @@ async def authenticate_local(
 
     # Transparently upgrade the hash if argon2 parameters have changed.
     if needs_rehash(credential.secret):
-        credential.secret = hash_password(password)
+        credential.secret = await hash_password_async(password)
         await db.flush()
 
     return credential.user
@@ -206,10 +226,10 @@ async def change_password(
     ).scalar_one_or_none()
     if credential is None or credential.secret is None:
         return False
-    if not verify_password(credential.secret, current_password):
+    if not await verify_password_async(credential.secret, current_password):
         return False
 
-    credential.secret = hash_password(new_password)
-    user.token_version += 1
+    credential.secret = await hash_password_async(new_password)
+    await sessions.password_changed(db, user)
     await db.flush()
     return True

@@ -3,24 +3,17 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { describe, expect, it, vi } from 'vitest'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { VerifyEmailPage } from './VerifyEmailPage'
 import { installFetchMock } from '../test/mockFetch'
-import { renderWithProviders } from '../test/utils'
 
-const mountAt = (route: string) =>
-  renderWithProviders(
-    <Routes>
-      <Route path="/verify" element={<VerifyEmailPage />} />
-      <Route path="/login" element={<div>SIGN IN</div>} />
-    </Routes>,
-    { route },
-  )
+function Where() {
+  const loc = useLocation()
+  return <div data-testid="where">{loc.pathname + loc.search}</div>
+}
 
-// Render the way the real app does — inside <StrictMode> (main.tsx) — so the
-// mount→unmount→remount cycle is exercised. This is what the plain
-// renderWithProviders harness omits, which is why the live 4xx hang slipped past.
-const mountStrictAt = (route: string) => {
+// Render the way the real app does, inside <StrictMode> (main.tsx).
+const mountAt = (route: string) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -29,7 +22,15 @@ const mountStrictAt = (route: string) => {
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={[route]}>
           <Routes>
-            <Route path="/verify" element={<VerifyEmailPage />} />
+            <Route
+              path="/verify"
+              element={
+                <>
+                  <VerifyEmailPage />
+                  <Where />
+                </>
+              }
+            />
             <Route path="/login" element={<div>SIGN IN</div>} />
           </Routes>
         </MemoryRouter>
@@ -38,176 +39,84 @@ const mountStrictAt = (route: string) => {
   )
 }
 
-// A 400 that resolves after a real macrotask delay, like a network round-trip.
-const installDelayed = (status: number) =>
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(
-      () =>
-        new Promise((resolve) =>
-          setTimeout(
-            () =>
-              resolve(
-                new Response(JSON.stringify({ detail: 'Invalid or expired verification link' }), {
-                  status,
-                  headers: { 'Content-Type': 'application/json' },
-                }),
-              ),
-            15,
-          ),
-        ),
-    ),
-  )
-
-// The loading state is a role="status" with the "Verifying…" label.
-const spinnerGone = () =>
-  waitFor(() => expect(screen.queryByText('Verifying…')).toBeNull())
+const typePasswordAndSubmit = async (pw = 'correct-horse-battery-staple') => {
+  const user = userEvent.setup()
+  await user.type(screen.getByLabelText('Password'), pw)
+  await user.click(screen.getByRole('button', { name: /verify email/i }))
+  return user
+}
 
 describe('VerifyEmailPage', () => {
-  it('verifies a valid token and offers sign-in', async () => {
-    installFetchMock([
-      { method: 'POST', url: '/api/v1/auth/verify-email', json: { detail: 'Email verified.' } },
+  it('sends nothing on load and asks for the registration password', async () => {
+    const fetchMock = installFetchMock([])
+    mountAt('/verify?token=good-token')
+    expect(screen.getByLabelText('Password')).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('removes the token from the address bar but still uses it', async () => {
+    const fetchMock = installFetchMock([
+      { method: 'POST', url: '/api/v1/auth/verify-email', json: { detail: 'ok' } },
     ])
     mountAt('/verify?token=good-token')
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/verify'))
+    await typePasswordAndSubmit()
+    expect(await screen.findByText(/your email is verified/i)).toBeInTheDocument()
+    const [, init] = fetchMock.mock.calls[0]
+    expect(JSON.parse(String(init?.body))).toEqual({
+      token: 'good-token',
+      password: 'correct-horse-battery-staple',
+    })
+  })
+
+  it('verifies and offers sign-in', async () => {
+    installFetchMock([
+      { method: 'POST', url: '/api/v1/auth/verify-email', json: { detail: 'ok' } },
+    ])
+    mountAt('/verify?token=good-token')
+    await typePasswordAndSubmit()
     expect(await screen.findByText(/your email is verified/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /go to sign in/i })).toBeInTheDocument()
-    await spinnerGone()
   })
 
-  it('shows a dead-link error (not a spinner) for an invalid/expired/used token', async () => {
-    installFetchMock([
-      {
-        method: 'POST',
-        url: '/api/v1/auth/verify-email',
-        status: 400,
-        json: { detail: 'Invalid or expired verification link' },
-      },
-    ])
-    mountAt('/verify?token=bad-token')
-    expect(await screen.findByText(/invalid or has already been used/i)).toBeInTheDocument()
-    // Offers a resend path, and is NOT stuck loading.
-    expect(screen.getByRole('button', { name: /resend verification/i })).toBeInTheDocument()
-    await spinnerGone()
-  })
-
-  it('offers a working resend from the dead-link error state', async () => {
+  it('on a 4xx keeps the form for another try and offers a resend', async () => {
     const fetchMock = installFetchMock([
-      { method: 'POST', url: '/api/v1/auth/verify-email', status: 400, json: { detail: 'x' } },
-      {
-        method: 'POST',
-        url: '/api/v1/auth/resend-verification',
-        json: { detail: 'If an unverified account exists…' },
-      },
+      { method: 'POST', url: '/api/v1/auth/verify-email', status: 400, json: { detail: 'no' } },
+      { method: 'POST', url: '/api/v1/auth/resend-verification', json: { detail: 'sent' } },
     ])
-    const user = userEvent.setup()
     mountAt('/verify?token=bad-token')
-    await screen.findByText(/invalid or has already been used/i)
+    const user = await typePasswordAndSubmit()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/invalid or has expired/i)
+    expect(screen.getByLabelText('Password')).toBeInTheDocument()
 
-    await user.type(screen.getByLabelText('Request a new link'), 'leo@crew.internal')
+    await user.type(screen.getByLabelText(/request a new link/i), 'me@example.com')
     await user.click(screen.getByRole('button', { name: /resend verification/i }))
-
-    await waitFor(() => {
-      const posted = fetchMock.mock.calls.find(
-        ([url, init]) =>
-          init?.method === 'POST' && String(url).endsWith('/auth/resend-verification'),
-      )
-      expect(posted).toBeTruthy()
-      expect(JSON.parse((posted![1] as RequestInit).body as string)).toEqual({
-        email: 'leo@crew.internal',
-      })
-    })
     expect(await screen.findByText(/a new verification email has been sent/i)).toBeInTheDocument()
+    const resend = fetchMock.mock.calls.find(([u]) => String(u).includes('resend-verification'))
+    expect(JSON.parse(String(resend?.[1]?.body))).toEqual({ email: 'me@example.com' })
   })
 
-  it('shows a transient error with Retry (not a spinner) on a 5xx', async () => {
+  it('on a 5xx says the problem is temporary and lets the user retry', async () => {
     installFetchMock([
-      { method: 'POST', url: '/api/v1/auth/verify-email', status: 500, json: { detail: 'boom' } },
+      { method: 'POST', url: '/api/v1/auth/verify-email', status: 503, json: { detail: 'down' } },
     ])
-    mountAt('/verify?token=any-token')
-    expect(await screen.findByText(/couldn’t verify your email right now/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
-    // A 5xx must NOT be reported as an invalid link.
-    expect(screen.queryByText(/invalid or has already been used/i)).toBeNull()
-    await spinnerGone()
+    mountAt('/verify?token=good-token')
+    await typePasswordAndSubmit()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/temporary problem/i)
+    expect(screen.getByRole('button', { name: /verify email/i })).toBeEnabled()
   })
 
-  it('shows a transient error with Retry (not a spinner) on a network failure', async () => {
-    // fetch rejects outright (offline / DNS / connection reset).
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
-    mountAt('/verify?token=any-token')
-    expect(await screen.findByText(/couldn’t verify your email right now/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
-    await spinnerGone()
-  })
-
-  it('recovers when Retry succeeds after a transient failure', async () => {
-    // First call 500, second call succeeds.
-    let calls = 0
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => {
-        calls += 1
-        const ok = calls > 1
-        return new Response(JSON.stringify({ detail: ok ? 'Email verified.' : 'boom' }), {
-          status: ok ? 200 : 500,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }),
-    )
-    const user = userEvent.setup()
-    mountAt('/verify?token=any-token')
-    await screen.findByText(/couldn’t verify your email right now/i)
-
-    await user.click(screen.getByRole('button', { name: /retry/i }))
-    expect(await screen.findByText(/your email is verified/i)).toBeInTheDocument()
-  })
-
-  it('does NOT hang on a live-style delayed 4xx under StrictMode (regression)', async () => {
-    // Reproduces the real hang: StrictMode remount + an async 4xx. Against the old
-    // useMutation-in-effect code the spinner never cleared (this timed out); the
-    // local-state machine settles it to the dead-link error.
-    installDelayed(400)
-    mountStrictAt('/verify?token=used-token')
-    // Spinner must clear...
-    await waitFor(() => expect(screen.queryByText('Verifying…')).toBeNull(), { timeout: 3000 })
-    // ...and land on the dead-link error with a resend path (not a blank/limbo state).
-    expect(screen.getByText(/invalid or has already been used/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /resend verification/i })).toBeInTheDocument()
-  })
-
-  it('renders SUCCESS under StrictMode with a delayed 2xx', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        () =>
-          new Promise((resolve) =>
-            setTimeout(
-              () =>
-                resolve(
-                  new Response(JSON.stringify({ detail: 'Email verified.' }), {
-                    status: 200,
-                    headers: { 'Content-Type': 'application/json' },
-                  }),
-                ),
-              15,
-            ),
-          ),
-      ),
-    )
-    mountStrictAt('/verify?token=fresh')
-    expect(await screen.findByText(/your email is verified/i)).toBeInTheDocument()
-    expect(screen.queryByText('Verifying…')).toBeNull()
+  it('on a network failure says the problem is temporary', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))))
+    mountAt('/verify?token=good-token')
+    await typePasswordAndSubmit()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/temporary problem/i)
   })
 
   it('handles a missing token without calling the API', async () => {
-    const fetchMock = installFetchMock([
-      { method: 'POST', url: '/api/v1/auth/verify-email', json: { detail: 'x' } },
-    ])
+    const fetchMock = installFetchMock([])
     mountAt('/verify')
-    expect(await screen.findByText(/missing its token/i)).toBeInTheDocument()
-    // No spinner, no API call.
-    expect(screen.queryByText('Verifying…')).toBeNull()
-    const called = fetchMock.mock.calls.some(([url]) => String(url).endsWith('/auth/verify-email'))
-    expect(called).toBe(false)
+    expect(screen.getByText(/missing its token/i)).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

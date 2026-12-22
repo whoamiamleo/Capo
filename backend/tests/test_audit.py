@@ -137,7 +137,7 @@ async def test_email_verified_recorded(client, make_user):
     email = _email()
     await client.post(f"{API}/auth/register", json={"name": "V", "email": email, "password": PW})
     token = parse_qs(urlparse(mailer.dev_last_link(email)).query)["token"][0]
-    await client.post(f"{API}/auth/verify-email", json={"token": token})
+    await client.post(f"{API}/auth/verify-email", json={"token": token, "password": PW})
 
     rows = await audit_rows(root, event_type="email_verified")
     assert any(r["actor_email"] == email for r in rows)

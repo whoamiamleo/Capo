@@ -18,7 +18,7 @@ from models.credential import Credential
 from models.email_verification import EmailVerificationToken
 from models.enums import CredentialType
 from models.user import User
-from security import hash_token, new_token
+from security import hash_token, new_token, verify_password_async
 from services import mailer
 
 # Re-exported: the token primitives now live in `security` alongside the other
@@ -51,18 +51,24 @@ async def issue_token(db: AsyncSession, user: User) -> str:
     return raw_token
 
 
-async def verify_token(db: AsyncSession, raw_token: str) -> User | None:
-    """Consume ``raw_token``: if it maps to a live (unexpired) token, mark the user
-    verified, delete the token (single-use), and return the User. Any invalid,
-    expired, or already-used token returns None (caller surfaces a generic
-    failure). The returned User lets the caller snapshot identity for the audit log."""
+async def verify_token(db: AsyncSession, raw_token: str, password: str) -> User | None:
+    """Consume ``raw_token``: if it maps to a live (unexpired) token AND ``password``
+    is the one chosen at registration, mark the user verified, delete the token
+    (single-use), and return the User. Anything else returns None (the caller
+    answers generically).
+
+    The password check is what makes the link safe to click. A link proves only
+    that someone can read the inbox, so without it an attacker could register the
+    owner's address with a password of their own and wait for the owner to click.
+    A wrong password leaves the token in place, so the real registrant can still
+    use it."""
     if not raw_token:
         return None
     row = (
         await db.execute(
-            select(EmailVerificationToken).where(
-                EmailVerificationToken.token_hash == hash_token(raw_token)
-            )
+            select(EmailVerificationToken)
+            .where(EmailVerificationToken.token_hash == hash_token(raw_token))
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if row is None:
@@ -79,8 +85,21 @@ async def verify_token(db: AsyncSession, raw_token: str) -> User | None:
         return None
 
     user = await db.get(User, row.user_id)
-    if user is not None:
-        user.is_verified = True
+    credential = (
+        await db.execute(
+            select(Credential).where(
+                Credential.user_id == row.user_id, Credential.type == CredentialType.LOCAL
+            )
+        )
+    ).scalar_one_or_none()
+    if (
+        user is None
+        or credential is None
+        or credential.secret is None
+        or not await verify_password_async(credential.secret, password)
+    ):
+        return None
+    user.is_verified = True
     await db.delete(row)  # single-use
     await db.flush()
     return user
@@ -88,7 +107,7 @@ async def verify_token(db: AsyncSession, raw_token: str) -> User | None:
 
 async def _find_unverified_user_by_email(
     db: AsyncSession, email: str
-) -> User | None:
+) -> tuple[User, str] | tuple[None, None]:
     identifier = email.strip().lower()
     credential = (
         await db.execute(
@@ -99,11 +118,11 @@ async def _find_unverified_user_by_email(
         )
     ).scalar_one_or_none()
     if credential is None:
-        return None
+        return None, None
     user = await db.get(User, credential.user_id)
     if user is None or user.is_verified:
-        return None
-    return user
+        return None, None
+    return user, credential.identifier
 
 
 async def resend_verification(db: AsyncSession, email: str) -> bool:
@@ -112,10 +131,10 @@ async def resend_verification(db: AsyncSession, email: str) -> bool:
     Returns whether an email was actually sent — for the (root-only) audit log
     only. The HTTP endpoint always responds identically regardless of this value,
     so no account state leaks to the caller."""
-    user = await _find_unverified_user_by_email(db, email)
+    user, identifier = await _find_unverified_user_by_email(db, email)
     if user is None:
         return False
     raw_token = await issue_token(db, user)
     await db.commit()
-    await mailer.send_verification_email(email, raw_token)
+    await mailer.deliver(mailer.send_verification_email(identifier, raw_token))
     return True

@@ -38,6 +38,35 @@ _dev_reset_outbox: dict[str, str] = {}
 _dev_notice_outbox: dict[str, str] = {}
 
 
+# Sends in flight. A real SMTP round trip takes hundreds of milliseconds, and
+# whether one happens depends on whether the account exists, so sends run after
+# the response rather than inside it. References are kept so a task is not
+# collected mid-send.
+_pending: set[asyncio.Task] = set()
+
+
+async def deliver(send) -> None:
+    """Hand a send to the background when a real transport is configured. The dev
+    fallback and the production no-SMTP path do no network I/O, so they run
+    inline and stay deterministic for tests."""
+    if not settings.smtp_configured():
+        await send
+        return
+    task = asyncio.create_task(send)
+    _pending.add(task)
+    task.add_done_callback(_pending.discard)
+
+
+def pending_sends_empty() -> bool:
+    return not _pending
+
+
+async def drain(timeout: float = 10.0) -> None:
+    """Give in-flight sends a chance to finish at shutdown."""
+    if _pending:
+        await asyncio.wait(set(_pending), timeout=timeout)
+
+
 def build_verification_link(raw_token: str) -> str:
     """The URL the user clicks — the SPA's /verify route carrying the raw token."""
     base = settings.FRONTEND_BASE_URL.rstrip("/")
