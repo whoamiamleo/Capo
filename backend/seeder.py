@@ -32,7 +32,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import AsyncSessionLocal
@@ -65,6 +65,7 @@ class SeedResult:
     updated: int = 0
     retained: list[str] = field(default_factory=list)
     chains: int = 0
+    created: bool = False
 
     def __str__(self) -> str:
         retained = f", retained={len(self.retained)}" if self.retained else ""
@@ -208,9 +209,61 @@ async def seed_from_files(db: AsyncSession, paths: list[Path]) -> list[SeedResul
     results = []
     for path in paths:
         seed = load_seed(path)
-        results.append(await seed_methodology(db, seed))
+        await lock_catalogue(db)
+        created = (
+            await db.scalar(
+                select(Methodology.id).where(
+                    Methodology.name == seed.name, Methodology.version == seed.version
+                )
+            )
+        ) is None
+        result = await seed_methodology(db, seed)
+        result.created = created
         await db.commit()
+        results.append(result)
     return results
+
+
+async def _catalogue_size(db: AsyncSession) -> int:
+    return await db.scalar(select(func.count()).select_from(Methodology)) or 0
+
+
+async def boot_seed(db: AsyncSession, paths: list[Path]) -> list[SeedResult] | None:
+    """Load the bundled methodologies only into an EMPTY catalogue.
+
+    Run on every boot. A fresh install gets a methodology to bootstrap from, and
+    after that the catalogue belongs to root: their edits are never reverted and
+    a methodology they delete is never brought back by a restart. Returns None
+    when the catalogue already holds something. Loading or updating on purpose
+    is ``make seed`` / ``make prod-seed``.
+    """
+    await lock_catalogue(db)
+    if await _catalogue_size(db):
+        await db.rollback()  # release the lock
+        return None
+    return await seed_from_files(db, paths)
+
+
+async def _audit(results: list[SeedResult]) -> None:
+    from models.audit import AuditEventType, AuditOutcome
+    from services import audit
+
+    for r in results:
+        await audit.record(
+            event_type=AuditEventType.CATALOGUE_CHANGED,
+            outcome=AuditOutcome.SUCCESS,
+            detail={
+                "action": "import",
+                "resource": "methodology",
+                "name": r.methodology,
+                "version": r.version,
+                "result": "created" if r.created else "updated",
+                "inserted": r.inserted,
+                "updated": r.updated,
+                "chains": r.chains,
+                "via": "seeder",
+            },
+        )
 
 
 def _discover(argv: list[str]) -> list[Path]:
@@ -220,13 +273,25 @@ def _discover(argv: list[str]) -> list[Path]:
 
 
 async def _main(argv: list[str]) -> None:
-    paths = _discover(argv)
+    if_empty = "--if-empty" in argv
+    paths = _discover([a for a in argv if a != "--if-empty"])
     if not paths:
         print(f"No methodology files found in {METHODOLOGIES_DIR}", file=sys.stderr)
         raise SystemExit(1)
     async with AsyncSessionLocal() as db:
-        for result in await seed_from_files(db, paths):
-            print(result)
+        if if_empty:
+            results = await boot_seed(db, paths)
+            if results is None:
+                print(
+                    "The catalogue already holds methodologies, so boot seeding left it "
+                    "as it is. Run `make prod-seed` to load or update the bundled files."
+                )
+                return
+        else:
+            results = await seed_from_files(db, paths)
+    await _audit(results)
+    for result in results:
+        print(result)
 
 
 if __name__ == "__main__":

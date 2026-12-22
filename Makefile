@@ -32,7 +32,8 @@ security-static:
 build-test:
 	docker compose --profile test build test
 
-## Load methodology seed data (idempotent). Requires the stack + migrations.
+## Load or update the bundled methodologies (idempotent, audited). Overwrites
+## root's edits to them. Boot only seeds an empty catalogue.
 seed:
 	docker compose run --rm --entrypoint python api -m seeder
 
@@ -131,8 +132,10 @@ prod-create-root:
 prod-up:
 	docker compose -f docker-compose.prod.yml up -d --build
 
-## Seed the methodology into a RUNNING production stack (idempotent). Fresh deploys
-## seed automatically via the entrypoint; use this to fix an already-running box.
+## Load or update the bundled methodologies on a RUNNING production stack
+## (idempotent, audited). A fresh deploy seeds its empty catalogue on boot. Use this
+## to load a new bundled file, or to restore one, knowing it overwrites root's edits
+## to those methodologies.
 prod-seed:
 	docker compose -f docker-compose.prod.yml exec api python -m seeder
 

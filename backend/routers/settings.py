@@ -13,7 +13,7 @@ is the root-only one.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
@@ -76,13 +76,17 @@ async def update_settings(
     root: User = Depends(require_root),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> InstanceSettingsRead:
+    # Lock first, so "before" and the edit see the same row.
+    await instance_config.lock(db)
     before = await _current_settings(db)
-    await instance_config.set_notes_policy_enabled(db, payload.notes_policy_enabled)
+    if payload.notes_policy_enabled is not None:
+        await instance_config.set_notes_policy_enabled(db, payload.notes_policy_enabled)
     try:
-        await instance_config.set_allowed_registration_domains(
-            db, payload.allowed_registration_domains
-        )
-        # Omitted (None) → leave unchanged; provided (incl. empty) → replace.
+        # Omitted → leave unchanged. Provided (including empty) → replace.
+        if payload.allowed_registration_domains is not None:
+            await instance_config.set_allowed_registration_domains(
+                db, payload.allowed_registration_domains
+            )
         if payload.allowed_registration_emails is not None:
             await instance_config.set_allowed_registration_emails(
                 db, payload.allowed_registration_emails
@@ -246,10 +250,12 @@ async def add_registration_email(
     return await _current_settings(db)
 
 
-@router.delete("/registration-emails/{email}", response_model=InstanceSettingsRead)
+@router.delete("/registration-emails", response_model=InstanceSettingsRead)
 async def remove_registration_email(
-    email: str,
     request: Request,
+    # A query parameter, not a path segment: an address may legally hold a "/",
+    # which a path segment cannot carry.
+    email: str = Query(..., min_length=1, max_length=320),
     root: User = Depends(require_root),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> InstanceSettingsRead:

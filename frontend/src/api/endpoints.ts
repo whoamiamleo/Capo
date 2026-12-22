@@ -108,7 +108,10 @@ export const instanceSettings = {
   addEmail: (email: string) =>
     api.post<InstanceSettings>('/settings/registration-emails', { email }),
   removeEmail: (email: string) =>
-    api.del<InstanceSettings>(`/settings/registration-emails/${encodeURIComponent(email)}`),
+    // A query parameter: an address may hold a "/", which a path segment cannot.
+    api.del<InstanceSettings>(
+      `/settings/registration-emails?${new URLSearchParams({ email }).toString()}`,
+    ),
 }
 
 // --- Notes policy ----------------------------------------------------------

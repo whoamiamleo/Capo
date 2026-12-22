@@ -36,10 +36,9 @@ describe('SettingsPage — notes-policy toggle', () => {
           init?.method === 'PUT' && String(url).endsWith('/settings'),
       )
       expect(put).toBeTruthy()
-      // PUT is a full replacement: both fields sent, toggle flipped, domains preserved.
+      // Only the toggle is sent: the allowlists are never written back from here.
       expect(JSON.parse((put![1] as RequestInit).body as string)).toEqual({
         notes_policy_enabled: false,
-        allowed_registration_domains: ['crew.internal'],
       })
     })
   })
@@ -287,7 +286,7 @@ describe('SettingsPage — notes-policy toggle', () => {
       },
       {
         method: 'DELETE',
-        url: /\/settings\/registration-emails\//,
+        url: /\/settings\/registration-emails\?/,
         json: {
           notes_policy_enabled: true,
           allowed_registration_domains: ['crew.internal'],
@@ -308,10 +307,12 @@ describe('SettingsPage — notes-policy toggle', () => {
       const del = fetchMock.mock.calls.find(
         ([url, init]) =>
           init?.method === 'DELETE' &&
-          String(url).includes('/settings/registration-emails/'),
+          String(url).includes('/settings/registration-emails?'),
       )
       expect(del).toBeTruthy()
-      expect(String(del![0])).toContain(encodeURIComponent('contractor@example.com'))
+      expect(new URL(String(del![0]), 'http://x').searchParams.get('email')).toBe(
+        'contractor@example.com',
+      )
     })
   })
 })

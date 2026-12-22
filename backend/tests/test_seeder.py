@@ -259,9 +259,11 @@ async def test_update_retains_removed_cases_and_protects_coverage(db_session, ma
 
 
 async def test_fresh_prod_deploy_seeds_methodology_idempotently(db_session, make_user):
-    """The prod entrypoint runs ``python -m seeder`` (``seed_from_files`` over every
-    file in ``METHODOLOGIES_DIR``) on every boot. This mirrors that path and asserts the
-    fresh-deploy guarantee the bug was about:
+    """A fresh install's first boot loads every file in ``METHODOLOGIES_DIR``
+    (``python -m seeder --if-empty`` in entrypoint.prod.sh, which runs
+    ``seed_from_files`` when the catalogue is empty), and ``make prod-seed`` re-runs
+    the same load. This mirrors that path and asserts the fresh-deploy guarantee
+    the bug was about:
 
       * after seeding, the bootstrap dropdown source (``GET /methodologies``) lists
         OWASP WSTG v4.2 with all 97 cases;
@@ -275,7 +277,7 @@ async def test_fresh_prod_deploy_seeds_methodology_idempotently(db_session, make
     paths = sorted(METHODOLOGIES_DIR.glob("*.json"))
     assert paths, "the production image must ship methodology seed files"
 
-    # First boot: seed everything, exactly as entrypoint.prod.sh does.
+    # First boot into an empty catalogue: seed everything.
     await seed_from_files(db_session, paths)
 
     def _wstg(methodologies):
@@ -298,7 +300,7 @@ async def test_fresh_prod_deploy_seeds_methodology_idempotently(db_session, make
     await bootstrap(user.client, eng["id"], mid)
     assert len(await list_coverage(user.client, eng["id"])) == 97
 
-    # Restart / re-seed: idempotent — same methodology id, still 97 cases, no dup.
+    # make prod-seed: idempotent, same methodology id, still 97 cases, no dup.
     await seed_from_files(db_session, paths)
     relisted = (
         await user.client.get(f"{API}/methodologies", params={"limit": 500})

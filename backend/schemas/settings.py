@@ -6,8 +6,9 @@ as fields here and on the model — not as a speculative dynamic framework.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from schemas.partial import reject_explicit_nulls
 from schemas.text import DisplayName
 
 
@@ -25,20 +26,28 @@ class InstanceSettingsRead(BaseModel):
 
 
 class InstanceSettingsUpdate(BaseModel):
-    """Full replacement of the mutable instance settings."""
+    """A partial edit of the mutable instance settings.
 
-    notes_policy_enabled: bool
-    # The domain allowlist. MAY be empty — an empty list closes the domain path
-    # (registration is then closed unless an address is on the email allowlist).
-    # Every element is strictly validated / normalized server-side; a malformed
-    # element is rejected (never persisted), so "close it" means an explicitly
-    # empty list, not garbage. Required in the payload (this PUT is a full replace,
-    # so a caller cannot omit it and silently wipe the allowlist).
-    allowed_registration_domains: list[str]
-    # Optional: omitted → leave the email allowlist unchanged (non-destructive, so
-    # a notes-policy/domains PUT never silently wipes it). May be empty (unlike
-    # domains). Each element strictly validated/normalized server-side.
+    A field left out is left unchanged, so a screen that edits one setting never
+    writes back a stale copy of the others (re-sending an old allowlist could
+    reopen registration). Each allowlist, when sent, replaces the stored one. It
+    may be empty, which closes that path. Every element is strictly validated and
+    normalized server-side. An explicit null is refused. Other keys (such as
+    ``company`` from a round-tripped read) are ignored. The company has its own
+    endpoint.
+    """
+
+    notes_policy_enabled: bool | None = None
+    allowed_registration_domains: list[str] | None = None
     allowed_registration_emails: list[str] | None = None
+
+    @model_validator(mode="after")
+    def _no_nulls(self) -> "InstanceSettingsUpdate":
+        reject_explicit_nulls(
+            self,
+            ("notes_policy_enabled", "allowed_registration_domains", "allowed_registration_emails"),
+        )
+        return self
 
 
 class CompanyUpdate(BaseModel):

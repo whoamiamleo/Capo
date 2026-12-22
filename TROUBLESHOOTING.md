@@ -17,9 +17,10 @@ Encrypt instead.
 
 **Symptom.** On the coverage board there is nothing to bootstrap against.
 
-**Fix.** A fresh deploy seeds OWASP WSTG automatically. If the dropdown is empty (an
-older build, or the seed did not run), seed the running stack once. It is safe to
-re-run.
+**Fix.** A fresh deploy seeds OWASP WSTG into its empty catalogue on first boot. If
+the dropdown is empty (an older build, the seed did not run, or every methodology was
+deleted), seed the running stack once. It is safe to re-run, and it restores the
+bundled methodologies over any edits made to them.
 
 ```sh
 # production

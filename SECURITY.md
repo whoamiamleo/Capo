@@ -261,8 +261,10 @@ that preflight. Items marked **[ ]** remain your operational responsibility.
       preflight refuses to boot when it is unset or contains a dev, localhost, or
       plain-`http` origin, and a `*` origin with credentials is refused at startup.
 - [x] **Methodology files** (`methodologies/*.json`) are trusted operator input, loaded
-      via `make seed` or the deploy entrypoint, or uploaded through the **root-only**
-      in-app import (`POST /methodologies/import`). They are schema-validated
+      via `make seed` or `make prod-seed`, or on a fresh install's first boot, or
+      uploaded through the **root-only** in-app import (`POST /methodologies/import`).
+      Boot seeds only an empty catalogue, so a restart never reverts root's edits or
+      restores a methodology root deleted. Every load is audited, from the seeder too. They are schema-validated
       (`schemas/seed.py`) for structure, enum priorities, duplicate ids, chain-reference
       integrity, and `reference_url` scheme, so a malformed file is rejected rather than
       corrupting the catalogue. Review any file you did not author before importing it.

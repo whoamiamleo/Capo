@@ -248,12 +248,9 @@ export function SettingsPage() {
                   checked={enabled}
                   disabled={update.isPending}
                   onChange={(e) =>
-                    data &&
-                    update.mutate({
-                      notes_policy_enabled: e.target.checked,
-                      allowed_registration_domains: data.allowed_registration_domains,
-                      allowed_registration_emails: data.allowed_registration_emails,
-                    })
+                    // Only the toggle is sent, so a stale copy of the allowlists
+                    // can never be written back.
+                    update.mutate({ notes_policy_enabled: e.target.checked })
                   }
                   style={{ width: 'auto' }}
                 />

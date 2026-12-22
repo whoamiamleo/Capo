@@ -132,7 +132,7 @@ Import one by signing in as root and using **Settings**, then **Import methodolo
 from the CLI:
 
 ```bash
-make seed      # loads every file in methodologies/, idempotent
+make seed      # loads or updates every file in methodologies/, idempotent
 ```
 
 **Write your own.** The JSON format is documented in

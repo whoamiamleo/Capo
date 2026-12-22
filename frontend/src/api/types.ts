@@ -104,7 +104,8 @@ export interface InstanceSettings {
 
 // The full-replace PUT /settings body: company is managed by its own endpoint
 // (PUT /settings/company), so it is not part of this payload.
-export type InstanceSettingsUpdate = Omit<InstanceSettings, 'company'>
+// A partial edit: a field left out is left unchanged on the server.
+export type InstanceSettingsUpdate = Partial<Omit<InstanceSettings, 'company'>>
 
 export interface NotesPolicy {
   version: string

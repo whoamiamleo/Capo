@@ -188,6 +188,9 @@ A file is rejected, with a clear error, unless all hold:
   Import.
 - **From the CLI or on the host.** `docker compose run --rm --entrypoint python api -m seeder path/to/file.json`
   (dev), or `docker compose -f docker-compose.prod.yml exec api python -m seeder /path/to/file.json` (prod).
-- **Seeded on every deploy.** Drop the file in [`../methodologies/`](../methodologies/)
-  and it loads automatically on boot (the seeder reads that folder with no argument).
-  This is optional. Importing through Settings needs no repo change.
+- **Shipped with the instance.** Drop the file in [`../methodologies/`](../methodologies/).
+  A fresh install loads that folder on first boot, into its empty catalogue. On an
+  existing instance, `make prod-seed` (or `make seed` in development) loads it. Boot
+  never touches a catalogue that already has methodologies, so root's edits and
+  deletions survive restarts. This is optional. Importing through Settings needs no
+  repo change.

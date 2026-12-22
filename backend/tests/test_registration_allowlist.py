@@ -318,7 +318,7 @@ async def _add_email(root, email):
 
 
 async def _remove_email(root, email):
-    return await root.client.delete(f"{API}/settings/registration-emails/{email}")
+    return await root.client.delete(f"{API}/settings/registration-emails", params={"email": email})
 
 
 async def _emails(root):

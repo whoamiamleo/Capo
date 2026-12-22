@@ -15,13 +15,13 @@ if [ "$#" -eq 0 ] || [ "$1" = "serve" ]; then
     echo "[capo] Applying database migrations..."
     alembic upgrade head
 
-    # Load the methodology catalogue (OWASP WSTG) so a fresh install has a
-    # bootstrap-able methodology. Idempotent + version-aware: an already-seeded
-    # DB is upserted in place (no duplicate methodologies/test cases/chains), so
-    # this is safe on every restart. Without it a fresh box boots with an empty
-    # methodology dropdown and no engagement can be bootstrapped.
-    echo "[capo] Seeding methodology data (idempotent)..."
-    python -m seeder
+    # Load the methodology catalogue (OWASP WSTG) into an EMPTY catalogue only,
+    # so a fresh install has a bootstrap-able methodology. Once anything is in
+    # the catalogue it belongs to root: a restart never reverts their edits or
+    # brings back a methodology they deleted. `make prod-seed` loads or updates
+    # the bundled files on request.
+    echo "[capo] Seeding methodology data into an empty catalogue..."
+    python -m seeder --if-empty
 
     echo "[capo] Verifying root account is bootstrapped..."
     python -m preflight --require-root

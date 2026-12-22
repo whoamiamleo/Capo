@@ -42,6 +42,11 @@ async def _locked_row(db: AsyncSession) -> InstanceConfig:
     ).scalar_one()
 
 
+async def lock(db: AsyncSession) -> None:
+    """Hold the settings row until the transaction ends (see ``_locked_row``)."""
+    await _locked_row(db)
+
+
 async def get_company(db: AsyncSession) -> str | None:
     """The configured company, or None if it has never been set.
 
