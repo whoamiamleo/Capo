@@ -53,10 +53,51 @@ gen_secret() {  # $1 = number of random bytes -> lowercase hex
 }
 
 # --- .env.prod read/write ---------------------------------------------------
-# set_env KEY VALUE — replace KEY=... in place, or append it. Values are written
-# verbatim (never echoed to the terminal), so secrets never leak to stdout/logs.
+# Docker Compose expands "$NAME" inside an unquoted env-file value from the
+# host's environment, so a password holding "$" would reach the container
+# changed. A value that could be misread is therefore quoted. Single quotes are
+# literal, and a value that itself holds a single quote is double-quoted with \,
+# \" and $$ escaped. Plain values stay unquoted.
+env_encode() {
+  local v="$1"
+  case "$v" in
+    *\$*|*\'*|*\#*|\"*|" "*|*" "|"	"*|*"	")
+      if [[ "$v" != *\'* ]]; then printf "'%s'" "$v"; return; fi
+      v="${v//\\/\\\\}"; v="${v//\"/\\\"}"; v="${v//\$/\$\$}"
+      printf '"%s"' "$v";;
+    *) printf '%s' "$v";;
+  esac
+}
+
+env_decode() {
+  local v="$1"
+  if [[ "$v" == \'*\' && ${#v} -ge 2 ]]; then
+    v="${v:1:${#v}-2}"
+  elif [[ "$v" == \"*\" && ${#v} -ge 2 ]]; then
+    # One pass, the exact inverse of env_encode. A backslash keeps the next
+    # character as it is, and "$$" is one "$".
+    local inner="${v:1:${#v}-2}" out="" i=0 c
+    while (( i < ${#inner} )); do
+      c="${inner:i:1}"
+      if [[ "$c" == "\\" && $((i + 1)) -lt ${#inner} ]]; then
+        out+="${inner:i+1:1}"; i=$((i + 2)); continue
+      fi
+      if [[ "$c" == '$' && "${inner:i+1:1}" == '$' ]]; then
+        out+='$'; i=$((i + 2)); continue
+      fi
+      out+="$c"; i=$((i + 1))
+    done
+    v="$out"
+  fi
+  printf '%s' "$v"
+}
+
+# set_env KEY VALUE replaces KEY=... in place, or appends it. Values are written
+# encoded (above), never echoed to the terminal, so secrets never leak to
+# stdout or logs.
 set_env() {
-  local key="$1" val="$2" tmp
+  local key="$1" val tmp
+  val="$(env_encode "$2")"
   tmp="$(mktemp)"
   if grep -qE "^${key}=" "$ENV_FILE" 2>/dev/null; then
     # The value goes through the environment, not `awk -v`, which would expand
@@ -74,7 +115,7 @@ set_env() {
   chmod 600 "$ENV_FILE"
 }
 
-get_env() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2-; }
+get_env() { env_decode "$(grep -E "^$1=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2-)"; }
 
 write_base_env() {  # writes a fresh .env.prod with strong secrets + empty deployer fields
   local sk dbpw
@@ -321,7 +362,8 @@ report() {  # $1 = "installed" | "reconfigured"
     if [ -n "$reg" ]; then
       say "Registration: restricted to domains: ${reg}"
     else
-      say "Registration: closed (no domains) — add domains/addresses in root → Settings"
+      say "Registration: no domains set here. Root manages the allowlist in Settings,"
+      say "              so registration may already be open to what root added there."
     fi
     if [ -n "$ALLOW_EMAILS" ]; then
       say ""

@@ -285,3 +285,50 @@ async def test_engagement_delete_is_audited(make_user):
     assert rows[0]["actor_user_id"] == owner.id
     assert rows[0]["detail"]["client_name"] == "Gone Co"
     assert rows[0]["outcome"] == "success"
+
+
+# --- A lead without the manager right is a plain member ----------------------
+# The rights follow the per-engagement manager flag, not the global role, so a
+# lead who was only added (never granted) has a consultant's powers here.
+async def test_plain_lead_member_cannot_change_the_engagement_shape(make_user):
+    owner = await make_user(role="lead")
+    lead = await make_user(role="lead")
+    m, eng = await _board(owner, lead)
+    eid = eng["id"]
+
+    r = await lead.client.post(
+        f"{API}/engagements/{eid}/coverage/bootstrap", params={"methodology_id": m["id"]}
+    )
+    assert r.status_code == 403
+    assert await list_coverage(owner.client, eid) == []
+
+    tc = await create_test_case(methodology_id=m["id"], name="extra", category="c9")
+    r = await lead.client.post(
+        f"{API}/coverage-items", json={"engagement_id": eid, "test_case_id": tc["id"]}
+    )
+    assert r.status_code == 403
+
+    await bootstrap(owner.client, eid, m["id"])
+    item = (await list_coverage(lead.client, eid))[0]
+    assert (await lead.client.delete(f"{API}/coverage-items/{item['id']}")).status_code == 403
+    # tc0, tc1 and "extra": the refused delete removed nothing.
+    assert len(await list_coverage(owner.client, eid)) == 3
+
+
+async def test_plain_lead_member_cannot_manage_membership(make_user):
+    owner = await make_user(role="lead")
+    lead = await make_user(role="lead")
+    other = await make_user(role="consultant")
+    _, eng = await _board(owner, lead)
+    eid = eng["id"]
+
+    assert (await _add(lead.client, eid, other.id)).status_code == 403
+    await _add(owner.client, eid, other.id)
+    assert (await _grant(lead.client, eid, other.id)).status_code == 403
+    assert (await _grant(lead.client, eid, lead.id)).status_code == 403
+    assert (await _remove(lead.client, eid, other.id)).status_code == 403
+
+    members = (await owner.client.get(f"{API}/engagements/{eid}/members")).json()
+    by_id = {m["user_id"]: m for m in members}
+    assert other.id in by_id and by_id[other.id]["is_manager"] is False
+    assert by_id[lead.id]["is_manager"] is False

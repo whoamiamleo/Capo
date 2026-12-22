@@ -4,8 +4,12 @@
 **/node_modules/
 .git/
 .gitignore
+# Secrets at any depth (a bare ".env" pattern matches only the context root).
 .env
 .env.*
+**/.env
+**/.env.*
+!.env.example
 .venv/
 venv/
 frontend/dist/

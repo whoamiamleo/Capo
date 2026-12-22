@@ -66,7 +66,7 @@ allowlist-restricted, and bootstraps the single root account. The methodology ca
 is seeded automatically on first boot, so the board is ready to bootstrap coverage.
 
 Full walkthrough, every prompt, reconfigure, account management, and backups are in
-**[DEPLOY.md](DEPLOY.md)**. Fly.io is documented there as a lower-setup alternative.
+**[DEPLOY.md](DEPLOY.md)**.
 
 ### Run it locally
 

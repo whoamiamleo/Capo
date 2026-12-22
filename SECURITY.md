@@ -147,7 +147,8 @@ every path:
   any-authenticated-user enumeration surface. Every role change still flows through
   `assign_user_role`.
 - **Root invariant, exactly one, forever.** Root is created or recovered only via
-  `python -m manage create-root <email>` (`make create-root EMAIL=...`), host-run and
+  `python -m manage create-root <email>` (`make prod-create-root EMAIL=...` in
+  production, `make create-root EMAIL=...` on the development stack), host-run and
   off the network. If no root exists it writes the single `role='root'` account. If one
   exists it resets that root's password (root's own email only) and never creates a
   second. There is no email special-casing, root is just a `role='root'` row.

@@ -15,7 +15,10 @@ checks are pure functions so they are unit-testable without a live environment.
 
 from __future__ import annotations
 
+import ipaddress
+import json
 import os
+import re
 import sys
 from collections.abc import Mapping
 
@@ -61,8 +64,9 @@ def config_problems(env: Mapping[str, str] | None = None) -> list[str]:
     caddy_tls = env.get("CADDY_TLS", "").strip()
     if not site_address or not caddy_tls:
         problems.append(
-            "TLS is not configured. Set SITE_ADDRESS (your domain, or ':443' for a "
-            "no-domain host) and CADDY_TLS ('you@example.com' for a free Let's "
+            "TLS is not configured. Set SITE_ADDRESS (your domain, or for a no-domain "
+            "host the exact host name or IP you browse to) and CADDY_TLS "
+            "('you@example.com' for a free Let's "
             "Encrypt certificate, or 'internal' for a self-signed one). Capo never "
             "serves plain HTTP in production."
         )
@@ -84,6 +88,12 @@ def config_problems(env: Mapping[str, str] | None = None) -> list[str]:
         problems.append(
             "BACKEND_CORS_ORIGINS contains a plain-http origin. Production is HTTPS "
             "only — use an https:// origin."
+        )
+    elif not _all_https_origins(cors):
+        problems.append(
+            "BACKEND_CORS_ORIGINS must be a JSON list of bare https:// origins (scheme, "
+            'host and optional port, no path), e.g. ["https://capo.example.com"]. '
+            '"null" and scheme-less entries are refused.'
         )
 
     # Emailed verification and password-reset links (web AND the CLI verify-link /
@@ -113,6 +123,23 @@ def config_problems(env: Mapping[str, str] | None = None) -> list[str]:
 
     def _truthy(value: str | None) -> bool:
         return (value or "").strip().lower() in ("1", "true", "yes")
+
+    def _falsy(value: str | None) -> bool:
+        return (value or "").strip().lower() in ("0", "false", "no", "off")
+
+    # Protections that exist only for development and tests. Production keeps
+    # them on, whatever the env says.
+    if _falsy(env.get("RATE_LIMIT_ENABLED")):
+        problems.append(
+            "RATE_LIMIT_ENABLED is off. Rate limits protect sign-in, registration and "
+            "password reset from guessing and abuse. Remove the setting to keep them on."
+        )
+    if _falsy(env.get("WS_ENFORCE_ORIGIN")):
+        problems.append(
+            "WS_ENFORCE_ORIGIN is off, which lets any website open a live-updates "
+            "connection with a signed-in user's cookie. Remove the setting to keep "
+            "the check on."
+        )
 
     # Registration is ALWAYS allowlist-restricted — there is no open-registration
     # mode. An EMPTY allowlist is a valid, bootable posture: registration is simply
@@ -150,8 +177,40 @@ def config_problems(env: Mapping[str, str] | None = None) -> list[str]:
                 "SMTP_TLS must be one of: starttls (port 587), ssl (implicit TLS, "
                 "port 465), or none (cleartext, trusted local relay only)."
             )
+        elif tls_mode == "none" and not _is_local_relay(env.get("SMTP_HOST", "")):
+            problems.append(
+                "SMTP_TLS=none sends mail, including password-reset links and the SMTP "
+                "password, in cleartext. It is allowed only to a local relay (localhost, "
+                "a loopback address, or a single-label host such as a compose service "
+                "name). Use starttls or ssl for any other host."
+            )
 
     return problems
+
+
+_ORIGIN_RE = re.compile(r"^https://[^/\s?#@]+$")
+
+
+def _all_https_origins(raw: str) -> bool:
+    """True when the value is a JSON list of bare https origins."""
+    try:
+        origins = json.loads(raw)
+    except ValueError:
+        return False
+    if not isinstance(origins, list) or not origins:
+        return False
+    return all(isinstance(o, str) and _ORIGIN_RE.match(o) for o in origins)
+
+
+def _is_local_relay(host: str) -> bool:
+    """Loopback, or a single-label name (a service on the compose network)."""
+    host = host.strip().strip("[]").lower()
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return bool(host) and "." not in host
 
 
 async def _root_exists() -> bool:

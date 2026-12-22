@@ -164,7 +164,8 @@ def test_smtp_invalid_tls_mode_rejected():
     assert any("SMTP_TLS" in p for p in _problems(SMTP_TLS="bogus"))
     # Valid modes accepted.
     assert preflight.config_problems({**GOOD, "SMTP_TLS": "ssl"}) == []
-    assert preflight.config_problems({**GOOD, "SMTP_TLS": "none"}) == []
+    # Cleartext only to a local relay (see the test further down).
+    assert preflight.config_problems({**GOOD, "SMTP_TLS": "none", "SMTP_HOST": "localhost"}) == []
 
 
 def test_all_missing_reports_everything():
@@ -182,3 +183,32 @@ async def test_root_existence_detection(make_user, root_env):
     assert await preflight._root_exists() is False
     await make_user(role="root")
     assert await preflight._root_exists() is True
+
+
+# --- Switched-off protections ------------------------------------------------
+def test_switching_off_rate_limits_or_the_socket_origin_check_is_refused():
+    assert any("RATE_LIMIT_ENABLED" in p for p in _problems(RATE_LIMIT_ENABLED="false"))
+    assert any("WS_ENFORCE_ORIGIN" in p for p in _problems(WS_ENFORCE_ORIGIN="0"))
+    assert preflight.config_problems({**GOOD, "RATE_LIMIT_ENABLED": "true"}) == []
+
+
+def test_cleartext_smtp_is_refused_except_to_a_local_relay():
+    assert any("SMTP_TLS" in p for p in _problems(SMTP_TLS="none"))
+    for local in ("localhost", "127.0.0.1", "::1", "mailrelay"):
+        assert not any("SMTP_TLS" in p for p in _problems(SMTP_TLS="none", SMTP_HOST=local)), local
+
+
+def test_every_cors_origin_must_be_a_bare_https_origin():
+    for bad in (
+        '["null"]',
+        '["https://capo.example.com", "null"]',
+        '["capo.example.com"]',
+        '["https://capo.example.com/app"]',
+        '["ftp://capo.example.com"]',
+        "not json",
+    ):
+        assert any("BACKEND_CORS_ORIGINS" in p for p in _problems(BACKEND_CORS_ORIGINS=bad)), bad
+    assert not any(
+        "BACKEND_CORS_ORIGINS" in p
+        for p in _problems(BACKEND_CORS_ORIGINS='["https://capo.example.com", "https://203.0.113.10:8443"]')
+    )

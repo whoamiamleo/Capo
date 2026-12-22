@@ -8,8 +8,10 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-capo}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-capo}
       POSTGRES_DB: ${POSTGRES_DB:-capo}
+    # Loopback only. The dev database uses the well-known capo/capo login, so it
+    # must never be reachable from the network.
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - capo_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -33,15 +35,16 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-capo}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-capo}
       POSTGRES_DB: ${POSTGRES_DB:-capo}
-      DEBUG: ${DEBUG:-false}
       DB_ECHO: ${DB_ECHO:-false}
       SECRET_KEY: ${SECRET_KEY:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
       RATE_LIMIT_GENERAL_MAX: ${RATE_LIMIT_GENERAL_MAX:-120}
       RATE_LIMIT_AUTH_MAX: ${RATE_LIMIT_AUTH_MAX:-10}
+    # Loopback by default (DEV_BIND_ADDRESS). See TROUBLESHOOTING.md before
+    # exposing the dev stack to a network.
     ports:
-      - "${API_PORT:-8000}:8000"
+      - "${DEV_BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8000}:8000"
 
   # React + Vite dev server. The browser only ever talks to this origin; Vite
   # proxies /api and /ws to the `api` service, so the Phase 2 SameSite-cookie /
@@ -70,7 +73,7 @@ services:
       - ./frontend:/app
       - /app/node_modules
     ports:
-      - "${FRONTEND_PORT:-5173}:5173"
+      - "${DEV_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PORT:-5173}:5173"
 
   # Automated test runner. Runs the pytest suite (functional + security) against
   # an isolated `capo_test` database on the same Postgres service.

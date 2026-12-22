@@ -14,6 +14,7 @@
 #                                     Alembic migration
 #   frontend-check -> build the frontend image, then tsc typecheck, eslint,
 #                     vitest, and npm audit at the high level
+#   deploy-test    -> deploy/self-host.test.sh against a stubbed docker
 #
 # Every one of those runs inside Docker Compose, which the GitHub runner already
 # provides, so there is no language toolchain to install here.
@@ -46,8 +47,12 @@ jobs:
       # the runner image ships. No check is affected by this.
       POSTGRES_PORT: "55432"
     steps:
+      # Pinned to a commit, not a movable tag (v7.0.1). The token is not kept in
+      # the checkout, since nothing here pushes.
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Record the toolchain
         run: |

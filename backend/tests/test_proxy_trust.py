@@ -27,8 +27,6 @@ from __future__ import annotations
 import pathlib
 import re
 
-import pytest
-
 from uvicorn.middleware.proxy_headers import _TrustedHosts
 
 # backend/ dir — the same location whether tests run from the repo (host) or from
@@ -37,9 +35,9 @@ from uvicorn.middleware.proxy_headers import _TrustedHosts
 BACKEND = pathlib.Path(__file__).resolve().parents[1]
 PROD_ENTRY = BACKEND / "entrypoint.prod.sh"
 DEV_ENTRY = BACKEND / "entrypoint.sh"
-# deploy/Caddyfile is a repo artifact NOT copied into the backend image, so this
-# guard runs on the host / anywhere the repo tree is present and skips (never
-# silently passes) where only backend/ is available.
+# deploy/Caddyfile sits beside backend/ in a checkout, and the test image copies
+# it to /deploy/Caddyfile (BACKEND is /app there), so the guard runs in both
+# places, including CI. It is never skipped.
 CADDYFILE = BACKEND.parent / "deploy" / "Caddyfile"
 
 # The RFC1918 ranges the prod entrypoint trusts (the Docker internal network).
@@ -127,12 +125,7 @@ def test_dev_entrypoint_has_no_proxy_headers():
 def test_caddy_overwrites_x_forwarded_for_authoritatively():
     """Caddy must set X-Forwarded-For to the true remote host on BOTH proxied blocks
     (/api and /ws), discarding any client-supplied value."""
-    if not CADDYFILE.exists():
-        pytest.skip(
-            "deploy/Caddyfile not in this build context (backend-only image); this "
-            "ops-layer guard runs where the repo tree is present. The in-container "
-            "guarantee is carried by the entrypoint + behavioural tests above."
-        )
+    assert CADDYFILE.exists(), f"{CADDYFILE} is missing, so the proxy guard cannot run"
     text = CADDYFILE.read_text()
     overrides = re.findall(r"header_up\s+X-Forwarded-For\s+\{remote_host\}", text)
     # One for the /api reverse_proxy, one for the /ws reverse_proxy.

@@ -11,6 +11,7 @@ from functools import lru_cache
 
 from pydantic import computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
 
 logger = logging.getLogger("capo.config")
 
@@ -31,7 +32,6 @@ class Settings(BaseSettings):
     )
     VERSION: str = "0.1.0"
     API_PREFIX: str = "/api/v1"
-    DEBUG: bool = False
     TESTING: bool = False
 
     # Comma-separated list of allowed CORS origins (React frontend, etc.).
@@ -191,11 +191,19 @@ class Settings(BaseSettings):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def DATABASE_URL(self) -> str:
-        """Async SQLAlchemy/asyncpg DSN used by the application and Alembic."""
-        return (
-            f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
-            f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
-        )
+        """Async SQLAlchemy/asyncpg DSN used by the application and Alembic.
+
+        Built with URL.create, which escapes the user name and password, so a
+        password holding "@", "/", ":", "#", "?" or "%" reaches Postgres intact.
+        """
+        return URL.create(
+            "postgresql+asyncpg",
+            username=self.POSTGRES_USER,
+            password=self.POSTGRES_PASSWORD,
+            host=self.POSTGRES_HOST,
+            port=self.POSTGRES_PORT,
+            database=self.POSTGRES_DB,
+        ).render_as_string(hide_password=False)
 
 
 @lru_cache

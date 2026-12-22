@@ -20,7 +20,7 @@ if [ "$#" -eq 0 ] || [ "$1" = "serve" ]; then
     # the catalogue it belongs to root: a restart never reverts their edits or
     # brings back a methodology they deleted. `make prod-seed` loads or updates
     # the bundled files on request.
-    echo "[capo] Seeding methodology data into an empty catalogue..."
+    echo "[capo] Seeding methodology data if the catalogue is empty..."
     python -m seeder --if-empty
 
     echo "[capo] Verifying root account is bootstrapped..."

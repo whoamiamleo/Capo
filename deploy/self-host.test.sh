@@ -232,13 +232,31 @@ ENV10="$WORK/env10"; base_env "$ENV10"; : >"$STUB_LOG"
 TRICKY='a\nb\\c&d|e/f"g'"'"'h$i'
 run_script "$ENV10" "reconfigure" "1"$'\n'"1"$'\n'"smtp.example.org"$'\n\n'"user"$'\n'"$TRICKY"$'\n'"no-reply@example.org"$'\n'"1"$'\n'
 [ "$RC" -eq 0 ] && ok "reconfigure exited 0" || bad "reconfigure exit ($RC)"
-[ "$(grep '^SMTP_PASSWORD=' "$ENV10" | cut -d= -f2-)" = "$TRICKY" ] && ok "SMTP password stored exactly" || bad "SMTP password mangled: $(grep '^SMTP_PASSWORD=' "$ENV10")"
+# What the container receives is what counts. Docker Compose expands "$NAME" in
+# an unquoted value, so the file must quote it. Resolve it with Compose itself.
+REAL_DOCKER="$(command -v docker || true)"
+if [ -n "$REAL_DOCKER" ] && "$REAL_DOCKER" compose version >/dev/null 2>&1; then
+  printf 'services:\n  t:\n    image: alpine\n    env_file: %s\n' "$ENV10" >"$WORK/c10.yml"
+  GOT="$("$REAL_DOCKER" compose -f "$WORK/c10.yml" -p capotest10 config --format json 2>/dev/null \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["t"]["environment"]["SMTP_PASSWORD"].replace("$$","$"), end="")')"
+  [ "$GOT" = "$TRICKY" ] && ok "SMTP password reaches the container exactly" \
+    || bad "SMTP password mangled for the container: [$GOT]"
+else
+  echo "  [SKIP] docker compose not available to resolve the env file"
+fi
 
 echo "== Test 11: a blank answer takes the [1] default for the SMTP transport =="
 ENV11="$WORK/env11"; base_env "$ENV11"; : >"$STUB_LOG"
 run_script "$ENV11" "reconfigure" $'1\n1\nsmtp.example.org\n465\nuser\npw\nno-reply@example.org\n\n'
 [ "$RC" -eq 0 ] && ok "reconfigure exited 0" || bad "reconfigure exit ($RC)"
 assert_grep_F "$ENV11" 'SMTP_TLS=starttls' "blank answer chose starttls"
+
+echo "== Test 12: the summary never claims registration is closed when root may have opened it =="
+ENV12="$WORK/env12"; base_env "$ENV12"; : >"$STUB_LOG"
+grep -v '^REGISTRATION_ALLOWED_DOMAINS=' "$ENV12" >"$ENV12.tmp"
+echo 'REGISTRATION_ALLOWED_DOMAINS=' >>"$ENV12.tmp"; mv "$ENV12.tmp" "$ENV12"
+run_script "$ENV12" "reconfigure" $'4\n'
+case "$OUT" in *"Registration: closed"*) bad "summary claims registration is closed";; *) ok "summary points at Settings instead";; esac
 
 echo ""
 echo "==================  $PASS passed, $FAIL failed  =================="

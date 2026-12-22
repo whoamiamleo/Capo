@@ -10,13 +10,17 @@ certificate for a real domain, or a self-signed one otherwise), serves the built
 frontend, and reverse-proxies `/api` and `/ws` to the backend on the same origin. HTTP
 on port 80 is always redirected to HTTPS.
 
-Two ways to deploy:
+Two ways to deploy, on any Linux host you control:
 
-- **[Self-host quickstart](#self-host-quickstart-recommended)**, one interactive command
-  on any Linux host you control. The recommended path.
-- **[Fly.io](#flyio-a-lower-setup-alternative)**, a lower-setup managed alternative.
+- **[Self-host quickstart](#self-host-quickstart-recommended)**, one interactive command.
+  The recommended path.
+- **[Manual configuration](#manual-configuration-advanced)**, the same stack with
+  `.env.prod` written by hand.
 
-Both produce the same fail-closed, always-TLS, allowlist-restricted instance.
+Both produce the same fail-closed, always-TLS, allowlist-restricted instance. Capo ships
+only this stack (Caddy in front, the API and Postgres behind it), because the security
+posture depends on the preflight, Caddy's headers and TLS, and the proxy trust between
+them, all together.
 
 ## Self-host quickstart (recommended)
 
@@ -288,17 +292,33 @@ problem) unless all of these hold:
 - `SECRET_KEY` is present and strong (not empty, not a dev default).
 - `POSTGRES_PASSWORD` is not the dev default (`capo`) and is long enough.
 - A TLS choice is made (`SITE_ADDRESS` and `CADDY_TLS`), never silently skipped.
-- `BACKEND_CORS_ORIGINS` is an HTTPS origin (no dev or localhost, no plain-http origin).
+- `BACKEND_CORS_ORIGINS` is a JSON list of bare `https://` origins (no dev or localhost,
+  no plain-http, no `null`, no path).
 - `FRONTEND_BASE_URL` is set to your public HTTPS origin (not localhost), so emailed
   verification and password-reset links resolve on your deployment.
 - If `REGISTRATION_ALLOWED_DOMAINS` is set (self-registration enabled), SMTP is
   configured (host and from-address, valid TLS mode). An empty allowlist is a valid
   posture, and the instance boots with registration closed.
+- `SMTP_TLS=none` (cleartext) is used only toward a local relay: `localhost`, a loopback
+  address, or a single-label host such as a compose service name.
+- Rate limiting and the live-updates origin check are on. `RATE_LIMIT_ENABLED=false`
+  and `WS_ENFORCE_ORIGIN=false` exist for tests and are refused here.
 - A root account exists (otherwise it tells you to bootstrap one).
 
 Nothing starts until the configuration is secure. The deploy script runs this same
 preflight before serving, so `make deploy` and the manual path enforce identical
 guarantees.
+
+### Container isolation
+
+The production compose file keeps each container to what it needs. Postgres sits on an
+internal network with no route out, which only the API joins. Caddy and the API share a
+second network, which also carries the API's outbound SMTP. Every container runs with
+`no-new-privileges`, the API with no Linux capabilities, and Caddy with only the one
+that binds ports 80 and 443. Compose hands every container the whole `.env.prod`, so
+Caddy and Postgres start from an emptied environment that holds only their own
+settings. `SECRET_KEY` and the SMTP password reach the API alone. The API's code is
+owned by root and read-only to the unprivileged user it runs as.
 
 ### Operations
 
@@ -308,74 +328,6 @@ make prod-down    # stop
 docker compose -f docker-compose.prod.yml logs -f caddy   # cert and TLS logs
 docker compose -f docker-compose.prod.yml logs -f api     # app logs
 ```
-
-## Fly.io (a lower-setup alternative)
-
-[Fly.io](https://fly.io/docs/) runs the container close to your users with managed
-Postgres and TLS at its edge, less server setup than a raw VM. Fly's own docs are
-authoritative for account setup, the `flyctl` CLI, and platform specifics. This section
-covers only the Capo-specific bits.
-
-> **Cost.** Check Fly's [current pricing](https://fly.io/docs/about/pricing/) before you
-> rely on "free". An always-on app plus a Postgres instance can fall outside the free
-> allowances and incur a small monthly cost.
-
-**1. Postgres.** Create and attach managed Postgres:
-
-```sh
-fly postgres create           # provision a Postgres cluster
-fly postgres attach <cluster> # attach it to your app
-```
-
-Capo builds its database DSN from `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`,
-`POSTGRES_PASSWORD`, and `POSTGRES_DB`. It does not read a `DATABASE_URL`. Set those as
-Fly secrets from your attached cluster's connection details.
-
-**2. Secrets and config.** Set the same values the fail-closed preflight requires as Fly
-secrets (never commit them):
-
-```sh
-fly secrets set \
-  SECRET_KEY="$(openssl rand -hex 32)" \
-  POSTGRES_HOST=... POSTGRES_PORT=5432 POSTGRES_USER=... POSTGRES_PASSWORD=... POSTGRES_DB=... \
-  SITE_ADDRESS=<your-app>.fly.dev \
-  FRONTEND_BASE_URL=https://<your-app>.fly.dev \
-  BACKEND_CORS_ORIGINS='["https://<your-app>.fly.dev"]' \
-  REGISTRATION_ALLOWED_DOMAINS=example.com \
-  SMTP_HOST=smtp.example.com SMTP_PORT=587 SMTP_USERNAME=... SMTP_PASSWORD=... SMTP_FROM=no-reply@example.com SMTP_TLS=starttls
-```
-
-Omit the SMTP and `REGISTRATION_ALLOWED_DOMAINS` values for a root-only instance.
-
-**3. The TLS wrinkle (the Capo-specific part).** Fly terminates public TLS at its edge
-for `<your-app>.fly.dev`. Caddy must therefore not also try to obtain a public Let's
-Encrypt certificate for that hostname, because ACME would fail (Fly already owns port 443
-for it, so you would be double-terminating). Configure Caddy to secure only the
-edge-to-container hop with its internal CA:
-
-```sh
-fly secrets set CADDY_TLS=internal   # NOT an ACME email on Fly
-```
-
-So on Fly, use `SITE_ADDRESS=<your-app>.fly.dev` and `CADDY_TLS=internal`. The public
-trusted certificate is Fly's (at the edge), and Caddy serves the app over its internal-CA
-HTTPS behind that edge. Point Fly's service at Caddy's HTTPS port (`443`) in `fly.toml`
-and allow the internal self-signed hop (see Fly's
-[services and TLS docs](https://fly.io/docs/reference/configuration/#the-services-sections)).
-The result preserves Capo's always-TLS posture end to end, with trusted TLS at the public
-edge, encryption internally, and no plain HTTP anywhere.
-
-**4. Bootstrap root** once the app is up. Open an interactive shell (the command prompts
-for the root password, so it needs a TTY) and run `create-root`:
-
-```sh
-fly ssh console
-# then, inside the machine:
-python -m manage create-root admin@example.com
-```
-
-Everything else (fail-closed preflight, no open-registration mode, always-TLS, in-app
-allowlist management) behaves exactly as on a self-hosted VM.
 
 ## Backups
 

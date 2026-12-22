@@ -49,8 +49,10 @@ when using a LAN IP or a custom hostname over plain HTTP.
 
 **Fix.** The session cookie is `Secure`, so over plain HTTP the browser only sends it in
 a secure context, which means `localhost`. Open the dev app at `http://localhost:5173`,
-not a LAN IP or custom hostname. To reach the dev app from another machine over HTTP, set
-`COOKIE_SECURE=false`, or use the HTTPS production stack.
+not a LAN IP or custom hostname. The dev stack listens on this machine only, since its
+database uses a well-known password. To reach it from another machine, use the HTTPS
+production stack. On a network you trust, you can instead set `DEV_BIND_ADDRESS=0.0.0.0`
+and `COOKIE_SECURE=false` for the API and frontend (the database stays on loopback).
 
 ### No "New engagement" form, cannot create an engagement
 

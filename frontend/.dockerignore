@@ -3,6 +3,10 @@ dist
 coverage
 .git
 *.log
+.env
+.env.*
+**/.env
+**/.env.*
 .DS_Store
 
 # Local editor tooling and scratch artifacts (never needed in an image).

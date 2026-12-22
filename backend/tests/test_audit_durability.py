@@ -69,6 +69,8 @@ async def test_methodology_create_audit_matches_db(make_user, commit_fails):
     audited = await _records("catalogue_changed", name=name)
     async with AsyncSessionLocal() as s:
         saved = await s.scalar(select(Methodology).where(Methodology.name == name))
+    # The request must have reached the handler, or the check proves nothing.
+    assert r.status_code < 300, (r.status_code, r.text)
     assert bool(audited) == (saved is not None), (r.status_code, len(audited), saved)
 
 
@@ -81,6 +83,8 @@ async def test_methodology_update_audit_matches_db(make_user, commit_fails):
         if x.detail.get("action") == "update"
     ]
     saved = await _get(Methodology, uuid.UUID(m["id"]))
+    # The request must have reached the handler, or the check proves nothing.
+    assert r.status_code < 300, (r.status_code, r.text)
     assert bool(audited) == (saved.description == "new"), r.status_code
 
 
@@ -94,6 +98,8 @@ async def test_test_case_delete_audit_matches_db(make_user, commit_fails):
         if x.detail.get("action") == "delete"
     ]
     still_there = await _get(CatalogueCase, uuid.UUID(tc["id"]))
+    # The request must have reached the handler, or the check proves nothing.
+    assert r.status_code < 300, (r.status_code, r.text)
     assert bool(audited) == (still_there is None), r.status_code
 
 
@@ -107,6 +113,8 @@ async def test_settings_change_audit_matches_db(make_user, commit_fails, reset_i
     ]
     app.dependency_overrides.pop(get_db, None)
     current = (await root.client.get(f"{API}/instance")).json().get("company")
+    # The request must have reached the handler, or the check proves nothing.
+    assert r.status_code < 300, (r.status_code, r.text)
     assert bool(audited) == (current == company), r.status_code
 
 
@@ -119,6 +127,8 @@ async def test_role_change_audit_matches_db(make_user, commit_fails):
         if str(x.target_user_id) == target.id and x.detail.get("new_role") == "lead"
     ]
     saved = await _get(User, uuid.UUID(target.id))
+    # The request must have reached the handler, or the check proves nothing.
+    assert r.status_code < 300, (r.status_code, r.text)
     assert bool(audited) == (saved.role.value == "lead"), r.status_code
 
 
@@ -128,6 +138,8 @@ async def test_user_delete_audit_matches_db(make_user, commit_fails):
     r = await admin.client.delete(f"{API}/users/{target.id}")
     audited = [x for x in await _records("user_deleted") if str(x.target_user_id) == target.id]
     saved = await _get(User, uuid.UUID(target.id))
+    # The request must have reached the handler, or the check proves nothing.
+    assert r.status_code < 300, (r.status_code, r.text)
     assert bool(audited) == (saved is None), r.status_code
 
 
@@ -137,6 +149,8 @@ async def test_logout_audit_matches_db(make_user, commit_fails):
     r = await u.client.post(f"{API}/auth/logout")
     audited = [x for x in await _records("logout") if str(x.actor_user_id) == u.id]
     after = (await _get(User, uuid.UUID(u.id))).token_version
+    # The request must have reached the handler, or the check proves nothing.
+    assert r.status_code < 300, (r.status_code, r.text)
     assert bool(audited) == (after == before + 1), r.status_code
 
 
@@ -149,6 +163,8 @@ async def test_engagement_delete_audit_matches_db(make_user, commit_fails):
     from models.engagement import Engagement
 
     still_there = await _get(Engagement, uuid.UUID(eng_id))
+    # The request must have reached the handler, or the check proves nothing.
+    assert r.status_code < 300, (r.status_code, r.text)
     assert bool(audited) == (still_there is None), r.status_code
 
 

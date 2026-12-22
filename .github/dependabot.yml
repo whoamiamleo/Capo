@@ -36,3 +36,26 @@ updates:
     labels:
       - "dependencies"
       - "security"
+
+  # Base images in the Dockerfiles (python, node, caddy).
+  - package-ecosystem: "docker"
+    directories:
+      - "/backend"
+      - "/frontend"
+      - "/deploy"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    labels:
+      - "dependencies"
+      - "security"
+
+  # Actions used by the CI workflow (pinned to commits).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    labels:
+      - "dependencies"
+      - "security"

@@ -15,8 +15,21 @@ services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
-    # No host port: the database is reachable only on the internal network.
+    # No host port, and only on the internal network. Nothing but the API can
+    # reach the database, and the database has no route out.
+    networks: [internal]
+    security_opt: ["no-new-privileges:true"]
     env_file: .env.prod
+    # Postgres needs only its own settings. It starts from an emptied environment
+    # holding just those, so SECRET_KEY and the SMTP password never reach it.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        exec env -i PATH="$$PATH" LANG="$$LANG" PGDATA="$$PGDATA"
+        PG_MAJOR="$$PG_MAJOR" PG_VERSION="$$PG_VERSION"
+        POSTGRES_USER="$$POSTGRES_USER" POSTGRES_PASSWORD="$$POSTGRES_PASSWORD"
+        POSTGRES_DB="$$POSTGRES_DB" docker-entrypoint.sh postgres
     volumes:
       - capo_prod_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -37,6 +50,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # internal reaches the database. edge is where Caddy reaches the API, and
+    # the API's way out to an SMTP server.
+    networks: [internal, edge]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     env_file: .env.prod
     environment:
       # Fixed, non-secret production wiring (overrides anything in .env.prod).
@@ -56,7 +74,13 @@ services:
     restart: unless-stopped
     depends_on:
       - api
-    # SITE_ADDRESS + CADDY_TLS come from .env.prod and drive auto-HTTPS.
+    networks: [edge]
+    security_opt: ["no-new-privileges:true"]
+    # Binding ports 80 and 443 is the only privilege Caddy needs.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    # SITE_ADDRESS + CADDY_TLS come from .env.prod and drive auto-HTTPS. The
+    # image starts Caddy with only those two (see deploy/Caddy.Dockerfile).
     env_file: .env.prod
     ports:
       - "80:80"
@@ -65,6 +89,13 @@ services:
     volumes:
       - capo_caddy_data:/data
       - capo_caddy_config:/config
+
+networks:
+  # The database and the API's link to it, with no outside access.
+  internal:
+    internal: true
+  # Caddy and the API. Has outside access, for Let's Encrypt and SMTP.
+  edge:
 
 volumes:
   capo_prod_pgdata:
